@@ -33,8 +33,17 @@ class OgcEmulatorVideo : public EmulatorVideoDriver
 		void readFrameRGB24(uint8_t* dst) override;
 		bool mapPointerToFrame(float canvasX, float canvasY, bool onGamePad, int* outX, int* outY) override;
 		bool getVisibleFrameRect(int* x, int* y, int* w, int* h) override;
+		bool updatePointerGeometry(float* x, float* y, float* w, float* h) override;
+		bool mapFrameToCanvas(float frameXpos, float frameYpos, float* canvasX, float* canvasY) override;
 
 	private:
+		struct QuadGeometry {
+			int xscale, yscale;		// half extents of the quad in EFB pixels (before the shift)
+			float offsetX, offsetY;	// the shift, on the canvas
+			float x, y, w, h;		// the quad's rect on the canvas
+		};
+
+		void computeQuad(const GXRModeObj* vmode, int fbWidth, const GXRModeObj* menu_vmode, QuadGeometry* out);
 		void updateFilterScale();
 		void updateScaling();
 		void applyOverscanScissor(uint8_t borderwidth, uint8_t borderheight);

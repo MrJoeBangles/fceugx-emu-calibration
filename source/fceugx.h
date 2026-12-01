@@ -16,6 +16,7 @@
 #include "drivers/InputDriver.h"
 #include "drivers/FileSystemDriver.h"
 #include "fceultra/driver.h"
+#include "zapperaim.h"
 
 #define APPNAME			"FCE Ultra GX"
 #define APPVERSION		"4.0.5"
@@ -223,6 +224,7 @@ struct SEmuSettings
 	bool	turboModeEnabled;
 	int		turboModeButton;
 	int		gamepadMenuToggle;
+	ZapperAimProfile zapperAim;	// Zapper sight calibration (Wiimote IR -> UI canvas); stock aiming unless usable
 };
 
 void ExitApp();

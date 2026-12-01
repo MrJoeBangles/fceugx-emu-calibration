@@ -20,6 +20,7 @@
 #include "drivers/Platform.h"
 #include "drivers/VideoDriver.h"
 #include "drivers/EmulatorVideoDriver.h"
+#include "zapperaim.h"
 
 #define ANALOG_SENSITIVITY 30
 #define RAPID_A 		256
@@ -213,6 +214,36 @@ void SetControllers()
 static int pos_x = 0;
 static int pos_y = 0;
 
+/****************************************************************************
+ * Zapper sight calibration
+ *
+ * With a saved profile, the Wiimote aims from its IR camera reading (before
+ * the stock pointer's aspect scaling and bounds check) through the fitted
+ * affine map, every frame. Without one, the stock pointer is used.
+ ***************************************************************************/
+bool ZapperAimActive()
+{
+	return ZapperAim_IsUsable(EmuSettings.zapperAim);
+}
+
+bool ZapperAimCanvasPoint(const InputPadData& pad, float* canvasX, float* canvasY)
+{
+	if (!pad.irRawUsable || pad.isTouch || !ZapperAimActive())
+		return false;
+
+	double x, y;
+	ZapperAim_Apply(EmuSettings.zapperAim, pad.irRawX, pad.irRawY, &x, &y);
+	*canvasX = (float)x;
+	*canvasY = (float)y;
+	return true;
+}
+
+// The pad can aim the Zapper: a (calibrated) Wiimote IR reading, or the stock pointer
+static bool ZapperPointerAvailable(const InputPadData& pad)
+{
+	return pad.validPointer || (pad.irRawUsable && ZapperAimActive());
+}
+
 static void UpdateCursorPosition(int chan)
 {
 	if (!controller[chan]) return;
@@ -221,13 +252,18 @@ static void UpdateCursorPosition(int chan)
 	EmulatorVideoDriver* emuVideo = platform->getVideo()->getEmulatorVideo();
 
 	// If we have an active IR pointer / touch, snap directly to coordinates
-	if (pad.validPointer)
+	if (ZapperPointerAvailable(pad))
 	{
 		int frameX, frameY;
 
+		// The calibrated Wiimote aim, applied to this frame's reading, replaces the stock pointer position
+		float aimX = pad.cursor_x;
+		float aimY = pad.cursor_y;
+		ZapperAimCanvasPoint(pad, &aimX, &aimY);
+
 		// The video driver maps through the game's real on-screen placement
 		// (aspect correction, zoom, shift, cropping)
-		if (emuVideo && emuVideo->mapPointerToFrame(pad.cursor_x, pad.cursor_y, pad.isTouch, &frameX, &frameY))
+		if (emuVideo && emuVideo->mapPointerToFrame(aimX, aimY, pad.isTouch, &frameX, &frameY))
 		{
 			pos_x = frameX;
 			pos_y = frameY;
@@ -235,8 +271,8 @@ static void UpdateCursorPosition(int chan)
 		else
 		{
 			// No driver mapping: assume the frame fills the whole canvas
-			pos_x = (int)((pad.cursor_x * NES_WIDTH) / platform->getVideo()->getScreenWidth());
-			pos_y = (int)((pad.cursor_y * NES_HEIGHT) / platform->getVideo()->getScreenHeight());
+			pos_x = (int)((aimX * NES_WIDTH) / platform->getVideo()->getScreenWidth());
+			pos_y = (int)((aimY * NES_HEIGHT) / platform->getVideo()->getScreenHeight());
 		}
 	}
 	else
@@ -320,7 +356,7 @@ static unsigned char DecodeJoy(unsigned short chan)
 
 		int zapperChan = 0;
 
-		if (controller[1] && controller[1]->getPadData().validPointer) {
+		if (controller[1] && ZapperPointerAvailable(controller[1]->getPadData())) {
 			zapperChan = 1;
 		}
 

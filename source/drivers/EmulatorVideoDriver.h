@@ -36,4 +36,21 @@ class EmulatorVideoDriver
 			(void)x; (void)y; (void)w; (void)h;
 			return false;
 		}
+
+		// For a screen over the paused game: the visible game picture (hidden overscan excluded) on the UI canvas,
+		// where the game will place it with the current settings, in the coordinates mapPointerToFrame() takes.
+		// Also brings mapPointerToFrame() up to date with those settings. False if the driver can't say.
+		virtual bool updatePointerGeometry(float* x, float* y, float* w, float* h)
+		{
+			(void)x; (void)y; (void)w; (void)h;
+			return false;
+		}
+
+		// The inverse of mapPointerToFrame(): the canvas position of a framebuffer position (pixel edges, so
+		// pixel n spans n..n+1)
+		virtual bool mapFrameToCanvas(float frameX, float frameY, float* canvasX, float* canvasY)
+		{
+			(void)frameX; (void)frameY; (void)canvasX; (void)canvasY;
+			return false;
+		}
 };

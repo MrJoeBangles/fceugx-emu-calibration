@@ -70,6 +70,9 @@ GuiCard& MenuPopover_Row(UiScope& ui, int width, int height, const std::string& 
 /** A chip that opens a popover: what it chooses in small capitals, what is chosen under it, an arrow pointing the way it opens. The caller adds onClick / onFocus. */
 GuiCard& MenuPopover_Chip(UiScope& ui, int width, const char * what, std::function<void(UiText&)> value);
 
+/** The same chip as a tile the size of the large buttons it sits among (the game menu's Zapper layout): what it chooses, what is chosen, and the arrow, stacked and centred. */
+GuiCard& MenuPopover_ChipTile(UiScope& ui, int width, int height, const char * what, std::function<void(UiText&)> value);
+
 /** How many characters of a hint (the small text under a row's name) fit `width` pixels, for wrapping it. */
 size_t MenuPopover_HintChars(int width);
 

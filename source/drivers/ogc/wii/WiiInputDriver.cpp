@@ -45,7 +45,13 @@ void WiiInputDriver::initHardware() {
 }
 
 void WiiInputDriver::scanHardware() {
-	WPAD_ScanPads();
+	// WPAD_ScanPads(), one channel at a time, to learn which channels brought new reports this scan:
+	// WPAD_Data() keeps returning the last report when nothing new arrived
+	for(int chan = 0; chan < WPAD_MAX_WIIMOTES; chan++) {
+		const s32 events = WPAD_ReadPending(chan, nullptr);
+		if(chan < 4)
+			wpadEvents[chan] = events;
+	}
 	WiiDRC_ScanPads();
 }
 
@@ -199,6 +205,16 @@ void WiiInputDriver::readWiimote(int channel, InputPadData & padData) {
 			padData.cursor_x = wpad->ir.x;
 			padData.cursor_y = wpad->ir.y;
 			padData.cursor_angle = wpad->ir.angle;
+		}
+
+		// The same reading before the stock pointer's aspect scaling and bounds check (ir.x/y come from it), for the
+		// Zapper sight calibration: usable wherever the camera sees the sensor bar, on or off the stock bounds
+		if (wpad->err == WPAD_ERR_NONE && (wpad->data_present & WPAD_DATA_IR) && wpad->ir.smooth_valid) {
+			padData.irRawUsable = true;
+			padData.irRawX = wpad->ir.sx;
+			padData.irRawY = wpad->ir.sy;
+			// tracked in a report that arrived during this scan, not held over a dropout or from an earlier scan
+			padData.irRawTracking = wpad->ir.raw_valid && channel >= 0 && channel < 4 && wpadEvents[channel] > 0;
 		}
 
 		// With anything plugged in it is held vertically, never sideways

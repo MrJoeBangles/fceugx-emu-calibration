@@ -11,7 +11,10 @@
 #ifndef _MENU_H
 #define _MENU_H
 
+#include <functional>
+
 class GuiWindow;
+struct InputPadData;
 
 void InitGUIThreads();
 void MainMenu(int menuitem);
@@ -27,6 +30,9 @@ void ChangeLanguage();
 GuiWindow& MenuMainWindow();
 bool MenuUpdateGui();	//!< Runs one frame of the menu. False when the application is exiting.
 bool MenuConfirm(const char * title, const char * msg, const char * yes, const char * no);	//!< true if `yes` was chosen
+//! Decides, per controller and frame, whether its pointer is drawn (a screen that needs it out of the way). nullptr
+//! draws every pointer again.
+void MenuSetPointerFilter(std::function<bool(int chan, const InputPadData& pad)> filter);
 
 extern uint8_t * bg_music;
 extern uint32_t bg_music_size;

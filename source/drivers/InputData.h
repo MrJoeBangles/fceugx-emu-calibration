@@ -64,6 +64,12 @@ struct InputPadData {
 	bool validPointer;  // True if the IR pointer or touch is active on screen
 	bool isTouch;       // True if input is direct touch (VPad) vs IR pointer
 
+	// The Wiimote's IR camera position before the stock pointer's aspect scaling and bounds check
+	// (libogc's smoothed ir.sx/ir.sy, 0..1024 x 0..768), for the Zapper sight calibration. Wii only.
+	bool  irRawUsable;   // a smoothed position is held (libogc rides out a few lost reports), even off the stock bounds
+	bool  irRawTracking; // the sensor bar was tracked in the newest report, and that report arrived during this scan
+	float irRawX, irRawY;
+
 	bool     hw_connected[INPUT_HW_MAX];
 	uint32_t hw_battery_level[INPUT_HW_MAX]; // 0-100, per profile: only Wiimote (any KPAD/WPAD device) and DRC fill it
 	bool     hw_charging[INPUT_HW_MAX];      // GamePad plugged in / charging
@@ -90,6 +96,8 @@ struct InputPadData {
 		battery_level = 0;
 		cursor_x = cursor_y = cursor_angle = 0.0f;
 		validPointer = isTouch = false;
+		irRawUsable = irRawTracking = false;
+		irRawX = irRawY = 0.0f;
 
 		for(uint32_t i = 0; i < INPUT_HW_MAX; i++) {
 			hw_connected[i] = false;

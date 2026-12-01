@@ -343,6 +343,15 @@ Press **Home** while playing to open the in-game menu (Saves, Button Mappings, R
 - **Reset** resets the current game.
 - **Controller** chooses which controller is being emulated: two controllers, four controllers (Four Score), or the Zapper.
 - **Game Settings** has Emulation, Video, Screenshot, and Cheats (your loaded cheat codes, below).
+- **Calibrate** (Wii, while the Zapper is the controller) lines the Wiimote's aim up with the sights of a Zapper shell. See [Zapper Calibration](#zapper-calibration).
+
+### Zapper Calibration
+
+With the **Zapper** chosen as the controller, the in-game menu shows **Calibrate** | **Game Settings** | **Reset** across its lower row (Game Genie moves beside Main Menu). Calibrate covers the screen with the game picture's outline, exactly where the game draws it (aspect ratio correction, zoom, position and cropping included). Press **Start**, then, holding the Wiimote the way you play, carefully shoot each of the five targets using the sights, with the Zapper's fire button: the center, then the upper left, upper right, lower left and lower right corners.
+
+The shots fit a correction that sets the horizontal and vertical aim separately (scale, offset and a small tilt), so both line up across the whole picture, not just one. The center shot checks the corners: if it is too far off, or the shots don't line up, you are asked to try again. Otherwise a live preview moves the Zapper crosshair with the corrected aim, so you can check points between the targets before choosing **Save**, **Retry** or **Cancel**. Nothing changes until you choose Save.
+
+The calibration is saved in `settings.xml` and used for Zapper aiming in every game, whether the **Zapper Crosshair** is on or off. **Reset Aim** (on the first Calibrate screen) goes back to the stock aim. If the Wiimote loses sight of the sensor bar during a shot, you are told and can shoot that target again.
 
 ## Saves
 

@@ -388,9 +388,16 @@ void OgcEmulatorVideo::drawSquare(Mtx v)
  *
  * This function updates the quad aspect ratio.
  ***************************************************************************/
-void OgcEmulatorVideo::updateScaling()
+/****************************************************************************
+ * computeQuad
+ *
+ * The game quad for a game drawn in video mode `vmode` (its EFB `fbWidth`
+ * wide) while the menu uses `menu_vmode`: its half extents in EFB pixels
+ * (the vertex positions in square[] before the shift), and its rect on the
+ * menu's logical canvas, which is the space the pointer is in.
+ ***************************************************************************/
+void OgcEmulatorVideo::computeQuad(const GXRModeObj* vmode, int fbWidth, const GXRModeObj* menu_vmode, QuadGeometry* out)
 {
-	GXRModeObj* vmode = videoDriver->getVideoMode();
 	int xscale, yscale;
 
 	// update scaling
@@ -416,17 +423,6 @@ void OgcEmulatorVideo::updateScaling()
 	xscale *= EmuSettings.videoZoomHor;
 	yscale *= EmuSettings.videoZoomVert;
 
-	// update vertex position matrix
-	square[0] = square[9] = (-xscale) + EmuSettings.videoXshift;
-	square[3] = square[6] = (xscale) + EmuSettings.videoXshift;
-	square[1] = square[4] = (yscale) - EmuSettings.videoYshift;
-	square[7] = square[10] = (-yscale) - EmuSettings.videoYshift;
-	DCFlushRange (square, 32); // update memory BEFORE the GPU accesses it!
-
-	updateFilterScale();
-
-	GXRModeObj *menu_vmode = videoDriver->findVideoMode();
-
 	// 1. Compensate for progressive/interlaced physical line density
 	float viHeightAdjusted = (vmode->viHeight < 300) ? (vmode->viHeight * 2.0f) : (float)vmode->viHeight;
 	float menuViHeightAdjusted = (menu_vmode->viHeight < 300) ? (menu_vmode->viHeight * 2.0f) : (float)menu_vmode->viHeight;
@@ -436,33 +432,120 @@ void OgcEmulatorVideo::updateScaling()
 	float physical_height_ratio = viHeightAdjusted / menuViHeightAdjusted;
 
 	// 3. Calculate fraction of the EFB utilized by the game quad
-	float width_frac  = (2.0f * xscale) / (float)vmode->fbWidth;
+	float width_frac  = (2.0f * xscale) / (float)fbWidth;
 	float height_frac = (2.0f * yscale) / (float)vmode->efbHeight;
 
 	// 4. Map completely into the Menu's 640x480 logical canvas
 	float targetWidth  = videoDriver->getScreenWidth() * width_frac * physical_width_ratio;
 	float targetHeight = videoDriver->getScreenHeight() * height_frac * physical_height_ratio;
 
+	// 5. Shift calculations must map EFB distances physically through to the Menu canvas
+	const float offsetX = EmuSettings.videoXshift * (videoDriver->getScreenWidth() / (float)menu_vmode->viWidth) * ((float)vmode->viWidth / (float)fbWidth);
+	const float offsetY = EmuSettings.videoYshift * (videoDriver->getScreenHeight() / menuViHeightAdjusted) * (viHeightAdjusted / (float)vmode->efbHeight);
+
+	out->xscale = xscale;
+	out->yscale = yscale;
+	out->offsetX = offsetX;
+	out->offsetY = offsetY;
+	out->w = targetWidth;
+	out->h = targetHeight;
+	out->x = (videoDriver->getScreenWidth() * 0.5f) + offsetX - (targetWidth * 0.5f);
+	out->y = (videoDriver->getScreenHeight() * 0.5f) + offsetY - (targetHeight * 0.5f);
+}
+
+void OgcEmulatorVideo::updateScaling()
+{
+	GXRModeObj* vmode = videoDriver->getVideoMode();
+	GXRModeObj *menu_vmode = videoDriver->findVideoMode();
+
+	QuadGeometry quad;
+	computeQuad(vmode, vmode->fbWidth, menu_vmode, &quad);
+
+	// update vertex position matrix
+	square[0] = square[9] = (-quad.xscale) + EmuSettings.videoXshift;
+	square[3] = square[6] = (quad.xscale) + EmuSettings.videoXshift;
+	square[1] = square[4] = (quad.yscale) - EmuSettings.videoYshift;
+	square[7] = square[10] = (-quad.yscale) - EmuSettings.videoYshift;
+	DCFlushRange (square, 32); // update memory BEFORE the GPU accesses it!
+
+	updateFilterScale();
+
 	gameScreenPng.width  = NES_WIDTH * fscale;
 	gameScreenPng.height = NES_HEIGHT * fscale;
 
-	gameScreenPng.scaleX = targetWidth / (float)gameScreenPng.width;
-	gameScreenPng.scaleY = targetHeight / (float)gameScreenPng.height;
+	gameScreenPng.scaleX = quad.w / (float)gameScreenPng.width;
+	gameScreenPng.scaleY = quad.h / (float)gameScreenPng.height;
 
-	// 5. Shift calculations must map EFB distances physically through to the Menu canvas
-	const float offsetX = EmuSettings.videoXshift * (videoDriver->getScreenWidth() / (float)menu_vmode->viWidth) * ((float)vmode->viWidth / (float)vmode->fbWidth);
-	const float offsetY = EmuSettings.videoYshift * (videoDriver->getScreenHeight() / menuViHeightAdjusted) * (viHeightAdjusted / (float)vmode->efbHeight);
-
-	gameScreenPng.xoffset = offsetX;
-	gameScreenPng.yoffset = offsetY;
+	gameScreenPng.xoffset = quad.offsetX;
+	gameScreenPng.yoffset = quad.offsetY;
 
 	// The game quad's rect on the canvas, for mapping the pointer to the frame
-	frameW = targetWidth;
-	frameH = targetHeight;
-	frameX = (videoDriver->getScreenWidth() * 0.5f) + offsetX - (targetWidth * 0.5f);
-	frameY = (videoDriver->getScreenHeight() * 0.5f) + offsetY - (targetHeight * 0.5f);
+	frameW = quad.w;
+	frameH = quad.h;
+	frameX = quad.x;
+	frameY = quad.y;
 
 	drawInit ();
+}
+
+/****************************************************************************
+ * updatePointerGeometry
+ *
+ * For a screen shown over the paused game (the Zapper sight calibration):
+ * where the game picture will be once the game resumes with the current
+ * settings, without touching the hardware. The video mode it will use is
+ * the one resetVideo() picks; the menu's own mode is the one on screen now.
+ * Brings mapPointerToFrame() up to date with the same rect, and returns the
+ * visible part of the picture (hidden overscan excluded) on the canvas.
+ ***************************************************************************/
+bool OgcEmulatorVideo::updatePointerGeometry(float* x, float* y, float* w, float* h)
+{
+	GXRModeObj* menuMode = videoDriver->getVideoMode();
+	if (!menuMode)
+		return false;
+
+	GXRModeObj gameMode;
+	if (EmuSettings.videoMode == VIDEOMODE_ORIGINAL_240P)
+	{
+		int timing = EmuSettings.timing == TIMING_DENDY ? TIMING_PAL : FCEUI_GetCurrentVidSystem(NULL, NULL);
+		gameMode = *tvmodes[timing];
+	}
+	else
+	{
+		gameMode = *menuMode;
+		gameMode.fbWidth = (EmuSettings.videoAspectRatioCorrection == VIDEO_ASPECT_RATIO_CORRECTION_16_9) ? 640 : 512;
+	}
+
+	QuadGeometry quad;
+	computeQuad(&gameMode, gameMode.fbWidth, menuMode, &quad);
+	if (!(quad.w > 0.0f) || !(quad.h > 0.0f))
+		return false;
+
+	frameX = quad.x;
+	frameY = quad.y;
+	frameW = quad.w;
+	frameH = quad.h;
+
+	if (x && y && w && h)
+	{
+		const float bw = getBorderWidth();
+		const float bh = getBorderHeight();
+		*x = frameX + frameW * bw / NES_WIDTH;
+		*y = frameY + frameH * bh / NES_HEIGHT;
+		*w = frameW * (NES_WIDTH - 2 * bw) / NES_WIDTH;
+		*h = frameH * (NES_HEIGHT - 2 * bh) / NES_HEIGHT;
+	}
+	return true;
+}
+
+bool OgcEmulatorVideo::mapFrameToCanvas(float frameXpos, float frameYpos, float* canvasX, float* canvasY)
+{
+	if (!canvasX || !canvasY || frameW <= 0.0f || frameH <= 0.0f)
+		return false;
+
+	*canvasX = frameX + frameXpos * frameW / NES_WIDTH;
+	*canvasY = frameY + frameYpos * frameH / NES_HEIGHT;
+	return true;
 }
 
 /****************************************************************************

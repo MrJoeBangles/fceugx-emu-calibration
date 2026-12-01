@@ -1,0 +1,161 @@
+/****************************************************************************
+ * Host-side settings.xml round trip for the Zapper sight calibration
+ *
+ * Builds the real source/preferences.cpp (its XML writer and reader) against
+ * the host's Mini-XML, so the profile goes through exactly the code the Wii
+ * runs: EmuSettings -> settings.xml text -> EmuSettings.
+ *
+ *   tests/run_host_tests.sh
+ ***************************************************************************/
+#include "../source/preferences.cpp"
+
+#include <math.h>
+
+// What preferences.cpp reaches for outside the two functions under test. The round trip calls only
+// preparePrefsData() and decodePrefsData(); the rest is linked away (see run_host_tests.sh).
+unsigned char * savebuffer = nullptr;
+uint32_t btnmap[CTRL_BTN_MAPPINGS][INPUT_HW_MAX][MAXJP];
+
+static int failures = 0;
+static int checks = 0;
+#define CHECK(cond, ...) do { checks++; if(!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while(0)
+
+static bool SameBits(double a, double b) { return memcmp(&a, &b, sizeof(double)) == 0; }
+
+// Writes the settings, clears them, reads them back
+static int RoundTrip(std::string * xmlOut = nullptr)
+{
+	memset(savebuffer, 0, SAVEBUFFERSIZE);
+	const int size = preparePrefsData();
+	if(xmlOut)
+		xmlOut->assign((const char *)savebuffer, size);
+	memset(&EmuSettings, 0, sizeof(EmuSettings));
+	return decodePrefsData() ? size : -1;
+}
+
+static void TestProfileRoundTrip()
+{
+	// A fit with awkward digits: what the five-shot calibration produces
+	ZapperAimProfile p;
+	p.valid = true;
+	p.xx = 1.6129032258064515;		// 1 / 0.62
+	p.xy = -0.013377926421404682;
+	p.x0 = -512.90322580645159;
+	p.yx = 0.0072621035058430718;
+	p.yy = 1.0989010989010988;		// 1 / 0.91
+	p.y0 = -154.94505494505495;
+	CHECK(ZapperAim_IsUsable(p), "test profile is usable");
+
+	memset(&EmuSettings, 0, sizeof(EmuSettings));
+	EmuSettings.controller = CTRL_ZAPPER;
+	EmuSettings.crosshair = false;
+	EmuSettings.videoZoomHor = EmuSettings.videoZoomVert = 1.0f;
+	EmuSettings.zapperAim = p;
+
+	std::string xml;
+	CHECK(RoundTrip(&xml) > 0, "decode");
+	const ZapperAimProfile & q = EmuSettings.zapperAim;
+	CHECK(q.valid, "still valid after the round trip");
+	CHECK(SameBits(q.xx, p.xx) && SameBits(q.xy, p.xy) && SameBits(q.x0, p.x0), "X row bit-exact: %.17g %.17g %.17g", q.xx, q.xy, q.x0);
+	CHECK(SameBits(q.yx, p.yx) && SameBits(q.yy, p.yy) && SameBits(q.y0, p.y0), "Y row bit-exact: %.17g %.17g %.17g", q.yx, q.yy, q.y0);
+	CHECK(EmuSettings.controller == CTRL_ZAPPER && !EmuSettings.crosshair, "the neighbouring settings survive too");
+
+	// Same aim everywhere across the IR camera's range
+	double worst = 0;
+	for(int y = 0; y <= 768; y += 32)
+		for(int x = 0; x <= 1024; x += 32)
+		{
+			double ax, ay, bx, by;
+			ZapperAim_Apply(p, x, y, &ax, &ay);
+			ZapperAim_Apply(q, x, y, &bx, &by);
+			worst = fmax(worst, fmax(fabs(ax - bx), fabs(ay - by)));
+		}
+	CHECK(worst == 0.0, "aim differs by %g after reload", worst);
+
+	// The old two-decimal format would not have reproduced it (why FtoStr isn't used)
+	const double rounded = atof(FtoStr((float)p.xx));
+	double ax, ay;
+	ZapperAim_Apply(p, 1000, 700, &ax, &ay);
+	CHECK(fabs((rounded - p.xx) * 1000) > 0.5, "two decimals would move the aim %.3f canvas units at the camera edge", (rounded - p.xx) * 1000);
+
+	// What the file holds
+	CHECK(xml.find("name=\"zapperAimValid\" value=\"1\"") != std::string::npos, "valid flag written");
+	CHECK(xml.find("name=\"zapperAimXX\" value=\"1.6129032258064515\"") != std::string::npos, "XX written with 17 digits");
+	size_t at = xml.find("zapperAimValid");
+	if(at != std::string::npos)
+	{
+		size_t line = xml.rfind('\n', at);
+		printf("  settings.xml lines:\n");
+		for(int i = 0; i < 7 && line != std::string::npos; i++)
+		{
+			size_t next = xml.find('\n', line + 1);
+			printf("    %s\n", xml.substr(line + 1, next - line - 1).c_str());
+			line = next;
+		}
+	}
+
+	// A second round trip is stable
+	CHECK(RoundTrip() > 0 && SameBits(EmuSettings.zapperAim.x0, p.x0) && EmuSettings.zapperAim.valid, "second round trip");
+}
+
+static void TestNoProfile()
+{
+	// Fresh defaults: no calibration, stock aiming, and it stays that way through a save and load
+	memset(&EmuSettings, 0, sizeof(EmuSettings));
+	CHECK(RoundTrip() > 0, "decode");
+	CHECK(!EmuSettings.zapperAim.valid && !ZapperAim_IsUsable(EmuSettings.zapperAim), "no profile -> stock");
+
+	// A settings.xml from before this feature (no zapperAim settings at all)
+	const char * old =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<file app=\"FCE Ultra GX\" version=\"4.0.5\">\n"
+		"<section name=\"Controller\" description=\"Controller Settings\">\n"
+		"\t<setting name=\"controller\" value=\"0\" description=\"Controller\"/>\n</section>\n</file>\n";
+	memset(&EmuSettings, 0, sizeof(EmuSettings));
+	strcpy((char *)savebuffer, old);
+	CHECK(decodePrefsData(), "decode old file");
+	CHECK(!EmuSettings.zapperAim.valid, "old file -> stock aiming");
+
+	// Marked valid but with a coefficient missing or damaged: stock aiming, never a half-loaded profile
+	const char * damaged[] = {
+		"<setting name=\"zapperAimXX\" value=\"1.2\"/><setting name=\"zapperAimXY\" value=\"0\"/><setting name=\"zapperAimX0\" value=\"-10\"/>"
+		"<setting name=\"zapperAimYX\" value=\"0\"/><setting name=\"zapperAimYY\" value=\"1.2\"/>", // Y0 missing
+		"<setting name=\"zapperAimXX\" value=\"1.2\"/><setting name=\"zapperAimXY\" value=\"0\"/><setting name=\"zapperAimX0\" value=\"-10\"/>"
+		"<setting name=\"zapperAimYX\" value=\"0\"/><setting name=\"zapperAimYY\" value=\"1.2x\"/><setting name=\"zapperAimY0\" value=\"5\"/>",
+		"<setting name=\"zapperAimXX\" value=\"nan\"/><setting name=\"zapperAimXY\" value=\"0\"/><setting name=\"zapperAimX0\" value=\"-10\"/>"
+		"<setting name=\"zapperAimYX\" value=\"0\"/><setting name=\"zapperAimYY\" value=\"1.2\"/><setting name=\"zapperAimY0\" value=\"5\"/>",
+		"<setting name=\"zapperAimXX\" value=\"-1.2\"/><setting name=\"zapperAimXY\" value=\"0\"/><setting name=\"zapperAimX0\" value=\"700\"/>"
+		"<setting name=\"zapperAimYX\" value=\"0\"/><setting name=\"zapperAimYY\" value=\"1.2\"/><setting name=\"zapperAimY0\" value=\"5\"/>",
+	};
+	for(const char * d : damaged)
+	{
+		std::string f = std::string("<?xml version=\"1.0\"?>\n<file><section name=\"Controller\">"
+			"<setting name=\"zapperAimValid\" value=\"1\"/>") + d + "</section></file>\n";
+		memset(&EmuSettings, 0, sizeof(EmuSettings));
+		strcpy((char *)savebuffer, f.c_str());
+		CHECK(decodePrefsData(), "decode damaged");
+		CHECK(!EmuSettings.zapperAim.valid, "damaged profile -> stock aiming: %s", d);
+	}
+
+	// ...and the same file with everything present loads
+	std::string good = "<?xml version=\"1.0\"?>\n<file><section name=\"Controller\"><setting name=\"zapperAimValid\" value=\"1\"/>"
+		"<setting name=\"zapperAimXX\" value=\"1.2\"/><setting name=\"zapperAimXY\" value=\"0\"/><setting name=\"zapperAimX0\" value=\"-10\"/>"
+		"<setting name=\"zapperAimYX\" value=\"0\"/><setting name=\"zapperAimYY\" value=\"1.2\"/><setting name=\"zapperAimY0\" value=\"5\"/>"
+		"</section></file>\n";
+	memset(&EmuSettings, 0, sizeof(EmuSettings));
+	strcpy((char *)savebuffer, good.c_str());
+	CHECK(decodePrefsData() && EmuSettings.zapperAim.valid && EmuSettings.zapperAim.y0 == 5.0, "complete profile loads");
+
+	// Reset Aim (valid cleared) is written as not valid and reads back as stock
+	EmuSettings.zapperAim.valid = false;
+	CHECK(RoundTrip() > 0 && !EmuSettings.zapperAim.valid, "reset aim persists");
+}
+
+int main()
+{
+	printf("settings.xml round trip\n");
+	savebuffer = (unsigned char *)calloc(1, SAVEBUFFERSIZE);
+	TestProfileRoundTrip();
+	TestNoProfile();
+	printf("%d checks, %d failures\n", checks, failures);
+	return failures ? 1 : 0;
+}

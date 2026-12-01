@@ -9,6 +9,8 @@
  ****************************************************************************/
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
 #include <string.h>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -71,6 +73,13 @@ static const char * toStr(int i)
 static const char * FtoStr(float i)
 {
 	sprintf(temp, "%.2f", i);
+	return temp;
+}
+
+// Every digit a double needs to read back as the same double (FtoStr rounds to two places)
+static const char * DtoStrExact(double d)
+{
+	snprintf(temp, sizeof(temp), "%.17g", d);
 	return temp;
 }
 
@@ -247,6 +256,16 @@ preparePrefsData ()
 	createXMLSetting("turboModeButton", "Turbo Mode Button", toStr(EmuSettings.turboModeButton));
 	createXMLSetting("gamepadMenuToggle", "Gamepad Menu Toggle", toStr(EmuSettings.gamepadMenuToggle));
 
+	// Zapper sight calibration: canvas = [XX XY; YX YY] * Wiimote IR + [X0; Y0]
+	const ZapperAimProfile & aim = EmuSettings.zapperAim;
+	createXMLSetting("zapperAimValid", "Zapper Sight Calibration", BtoStr(ZapperAim_IsUsable(aim)));
+	createXMLSetting("zapperAimXX", "Zapper Aim X from IR X", DtoStrExact(aim.xx));
+	createXMLSetting("zapperAimXY", "Zapper Aim X from IR Y", DtoStrExact(aim.xy));
+	createXMLSetting("zapperAimX0", "Zapper Aim X Offset", DtoStrExact(aim.x0));
+	createXMLSetting("zapperAimYX", "Zapper Aim Y from IR X", DtoStrExact(aim.yx));
+	createXMLSetting("zapperAimYY", "Zapper Aim Y from IR Y", DtoStrExact(aim.yy));
+	createXMLSetting("zapperAimY0", "Zapper Aim Y Offset", DtoStrExact(aim.y0));
+
 	createXMLControllers();
 
 	int datasize = mxmlSaveString(xml, (char *)savebuffer, SAVEBUFFERSIZE, XMLSaveCallback);
@@ -305,6 +324,38 @@ static void loadXMLSetting(float * var, const char * name)
 		if(tmp)
 			*var = atof(tmp);
 	}
+}
+// Full precision (see DtoStrExact). False if the setting is missing or is not a finite number.
+static bool loadXMLSetting(double * var, const char * name)
+{
+	item = mxmlFindElement(xml, xml, "setting", "name", name, MXML_DESCEND);
+	if(!item)
+		return false;
+	const char * tmp = mxmlElementGetAttr(item, "value");
+	if(!tmp || !*tmp)
+		return false;
+	char * end = nullptr;
+	const double d = strtod(tmp, &end);
+	if(end == tmp || *end != 0 || !isfinite(d))
+		return false;
+	*var = d;
+	return true;
+}
+
+static void loadXMLZapperAim()
+{
+	ZapperAimProfile aim;
+	memset(&aim, 0, sizeof(aim));
+	loadXMLSetting(&aim.valid, "zapperAimValid");
+	bool all = aim.valid;
+	all = loadXMLSetting(&aim.xx, "zapperAimXX") && all;
+	all = loadXMLSetting(&aim.xy, "zapperAimXY") && all;
+	all = loadXMLSetting(&aim.x0, "zapperAimX0") && all;
+	all = loadXMLSetting(&aim.yx, "zapperAimYX") && all;
+	all = loadXMLSetting(&aim.yy, "zapperAimYY") && all;
+	all = loadXMLSetting(&aim.y0, "zapperAimY0") && all;
+	aim.valid = all && ZapperAim_IsUsable(aim); // anything missing or implausible: stock aiming
+	EmuSettings.zapperAim = aim;
 }
 
 /****************************************************************************
@@ -431,6 +482,7 @@ decodePrefsData ()
 	loadXMLSetting(&EmuSettings.turboModeEnabled, "turboModeEnabled");
 	loadXMLSetting(&EmuSettings.turboModeButton, "turboModeButton");
 	loadXMLSetting(&EmuSettings.gamepadMenuToggle, "gamepadMenuToggle");
+	loadXMLZapperAim();
 
 	loadXMLControllers();
 
@@ -496,6 +548,8 @@ void FixInvalidSettings()
 		EmuSettings.hideOverscan = HIDEOVERSCAN_BOTH;
 	if(!(EmuSettings.wiimoteOrientation >= WIIMOTE_ORIENTATION_VERTICAL && EmuSettings.wiimoteOrientation < WIIMOTE_ORIENTATION_LENGTH))
 		EmuSettings.wiimoteOrientation = WIIMOTE_ORIENTATION_VERTICAL;
+	if(!ZapperAim_IsUsable(EmuSettings.zapperAim))
+		EmuSettings.zapperAim.valid = false; // stock Zapper aiming
 }
 
 /****************************************************************************

@@ -36,6 +36,7 @@
 #include "mappingui.h"
 #include "menupopover.h"
 #include "controllerpicker.h"
+#include "zappercalibration.h"
 #include "fceuload.h"
 #include "filelist.h"
 #include "cheatmgr.h"
@@ -45,6 +46,9 @@
 #include "controllerstatus.h"
 #include "utils/decompress.h"
 #include "utils/pngcodec.h"
+#ifdef HW_RVL
+#include "icon_game_calibrate_png.h"
+#endif
 
 #include "drivers/Platform.h"
 #include "drivers/Time.h"
@@ -381,13 +385,20 @@ static void ProcessInputData() {
 		menu->mainWindow.update(controller[i]);
 }
 
+static std::function<bool(int, const InputPadData&)> pointerFilter;
+
+void MenuSetPointerFilter(std::function<bool(int chan, const InputPadData& pad)> filter)
+{
+	pointerFilter = filter;
+}
+
 static void DrawGui() {
 	menu->mainWindow.draw();
 
 	#ifndef HW_DOL
 	for(int i = 3; i >= 0; i--)
 	{
-		if(controller[i]->getPadData().validPointer) {
+		if(controller[i]->getPadData().validPointer && (!pointerFilter || pointerFilter(i, controller[i]->getPadData()))) {
 			cursorImg[i].setPosition(controller[i]->getPadData().cursor_x - cursorImg[i].getWidth()/2, controller[i]->getPadData().cursor_y - cursorImg[i].getHeight()/2);
 			cursorImg[i].setAngle(controller[i]->getPadData().cursor_angle);
 			cursorImg[i].draw();
@@ -1489,9 +1500,24 @@ static int PrepareSaves();
  *
  * Menu displayed when returning to the menu from in-game.
  ***************************************************************************/
+// The game menu is laid out again (MenuGame() returns MENU_GAME) when the controller changes to or from the Zapper,
+// which has its own layout; the controller chip keeps the selection
+static bool gameMenuRelayout = false;
+
 static int MenuGame()
 {
 	int selection = MENU_NONE;
+
+	// With the Zapper (on the Wii, where the Wiimote's IR camera can be calibrated), Calibrate joins the page:
+	//   Button Mappings | Saves         | Controller
+	//   Calibrate       | Game Settings | Reset
+	//   footer: Game Genie beside Main Menu
+	// Otherwise the stock layout:
+	//   Button Mappings | Saves         | Reset
+	//   Controller      | Game Genie    | Game Settings
+	const bool zapperLayout = EmuSettings.controller == CTRL_ZAPPER && ZapperCalibrationAvailable();
+	const int row1Y = zapperLayout ? 140 : 150;
+	const int row2Y = 252; // the Zapper layout's second row of large buttons
 
 	if(lastMenu == MENU_NONE) // coming from the game
 	{
@@ -1519,56 +1545,99 @@ static int MenuGame()
 	trigHome.setButtonOnlyTrigger(-1, INPUT_BTN_HOME);
 	trigB.setSecondaryTrigger();
 	
-	MenuLargeButton mappingBtn("Button Mappings", &iconMappings, -200, 150, 30);
+	MenuLargeButton mappingBtn("Button Mappings", &iconMappings, -200, row1Y, 30);
 
-	MenuLargeButton saveBtn("Saves", &iconSave, 0, 150);
+	MenuLargeButton saveBtn("Saves", &iconSave, 0, row1Y);
 
-	MenuLargeButton resetBtn("Reset", &iconReset, 200, 150);
+	MenuLargeButton resetBtn("Reset", &iconReset, 200, zapperLayout ? row2Y : row1Y);
+
+	#ifdef HW_RVL
+	MenuIconData iconCalibrate(icon_game_calibrate_png);
+	MenuLargeButton calibrateBtn("Calibrate", &iconCalibrate, -200, row2Y);
+	#endif
 
 	// Second row: the controller chip (a popover), Game Genie, and Game Settings
 	UiScope ui;
 	bool controllerRequest = false;
 	// Row 2 uses the same width and columns as the large buttons above it
 	const int row2W = MENU_BTN_LARGE_W;
-	GuiCard& controllerChip = MenuPopover_Chip(ui, row2W, "CONTROLLER", [](UiText& t){ t.set(ControllerChipValue()); });
+	GuiCard& controllerChip = zapperLayout
+		? MenuPopover_ChipTile(ui, row2W, MENU_BTN_LARGE_H, "CONTROLLER", [](UiText& t){ t.set(ControllerChipValue()); })
+		: MenuPopover_Chip(ui, row2W, "CONTROLLER", [](UiText& t){ t.set(ControllerChipValue()); });
 	controllerChip.onClick([&controllerRequest]{ controllerRequest = true; });
 	controllerChip.setAlignment(ALIGN_H::CENTRE, ALIGN_V::TOP);
-	controllerChip.setPosition(-200, 296);
+	if(zapperLayout)
+		controllerChip.setPosition(200, row1Y);
+	else
+		controllerChip.setPosition(-200, 296);
 
 	// Game Genie is a button with an on/off switch inside it: it flips where it is, rather than opening a popover.
 	// It takes effect when the game is reset (or the next game is loaded).
-	GuiText genieBtnTxt("Game Genie", 18, (PixelColor){0, 0, 0, 255});
+	// In the Zapper layout it is a compact toggle in the footer, beside Main Menu: the label over the switch.
+	const int genieFooterW = 106;
+	const int footerGap = 10;
+	const int mainMenuFooterW = MENU_BTN_SHORT_W;
+	// the pair sits between the controller status (left) and the logo (right)
+	const int footerCenter = -10;
+	const int footerLeft = footerCenter - (genieFooterW + footerGap + mainMenuFooterW) / 2;
+	const int genieW = zapperLayout ? genieFooterW : row2W;
+	GuiText genieBtnTxt("Game Genie", zapperLayout ? 15 : 18, (PixelColor){0, 0, 0, 255});
 	// The label is centred in the space between the button's left edge and the switch
 	const int genieTxtLeft = 14;
 	const int genieTxtW = row2W - genieTxtLeft - MenuSwitch::W - 16 - 12;
-	genieBtnTxt.setWrap(true, genieTxtW);
-	genieBtnTxt.setLineSpacing(-2);
-	genieBtnTxt.setAlignment(ALIGN_H::CENTRE, ALIGN_V::MIDDLE);
-	genieBtnTxt.setPosition(genieTxtLeft + genieTxtW / 2 - row2W / 2, 0);
 	MenuSwitch genieSwitch(EmuSettings.gameGenie);
-	genieSwitch.setAlignment(ALIGN_H::RIGHT, ALIGN_V::MIDDLE);
-	genieSwitch.setPosition(-16, 0);
-	MenuButtonShape genieBtnImg(MenuButtonShape::NORMAL, row2W);
-	GuiButton genieBtn(row2W, MENU_BTN_NORMAL_H);
-	genieBtn.setAlignment(ALIGN_H::CENTRE, ALIGN_V::TOP);
-	genieBtn.setPosition(0, 290);
+	if(zapperLayout)
+	{
+		genieBtnTxt.setAlignment(ALIGN_H::CENTRE, ALIGN_V::TOP);
+		genieBtnTxt.setPosition(0, 6);
+		genieSwitch.setAlignment(ALIGN_H::CENTRE, ALIGN_V::BOTTOM);
+		genieSwitch.setPosition(0, -6);
+	}
+	else
+	{
+		genieBtnTxt.setWrap(true, genieTxtW);
+		genieBtnTxt.setLineSpacing(-2);
+		genieBtnTxt.setAlignment(ALIGN_H::CENTRE, ALIGN_V::MIDDLE);
+		genieBtnTxt.setPosition(genieTxtLeft + genieTxtW / 2 - row2W / 2, 0);
+		genieSwitch.setAlignment(ALIGN_H::RIGHT, ALIGN_V::MIDDLE);
+		genieSwitch.setPosition(-16, 0);
+	}
+	MenuButtonShape genieBtnImg(MenuButtonShape::NORMAL, genieW);
+	GuiButton genieBtn(genieW, MENU_BTN_NORMAL_H);
+	if(zapperLayout)
+	{
+		genieBtn.setAlignment(ALIGN_H::CENTRE, ALIGN_V::BOTTOM);
+		genieBtn.setPosition(footerLeft + genieFooterW / 2, -35);
+	}
+	else
+	{
+		genieBtn.setAlignment(ALIGN_H::CENTRE, ALIGN_V::TOP);
+		genieBtn.setPosition(0, 290);
+	}
 	genieBtn.setLabel(&genieBtnTxt);
 	genieBtn.setImage(&genieBtnImg);
 	genieBtn.setIcon(&genieSwitch);
 	genieBtn.setTrigger(trigA);
 	genieBtn.setEffectGrow();
 
+	// Game Settings: a large button (label only) in the Zapper layout's second row, the stock one otherwise
 	GuiText gameSettingsBtnTxt("Game Settings", 22, (PixelColor){0, 0, 0, 255});
-	MenuButtonShape gameSettingsBtnImg(MenuButtonShape::NORMAL, row2W);
-	GuiButton gameSettingsBtn(row2W, MENU_BTN_NORMAL_H);
+	if(zapperLayout)
+		gameSettingsBtnTxt.setWrap(true, row2W - 20);
+	MenuButtonShape gameSettingsBtnImg(zapperLayout ? MenuButtonShape::LARGE : MenuButtonShape::NORMAL, row2W);
+	GuiButton gameSettingsBtn(row2W, zapperLayout ? MENU_BTN_LARGE_H : MENU_BTN_NORMAL_H);
 	gameSettingsBtn.setAlignment(ALIGN_H::CENTRE, ALIGN_V::TOP);
-	gameSettingsBtn.setPosition(200, 290);
+	if(zapperLayout)
+		gameSettingsBtn.setPosition(0, row2Y);
+	else
+		gameSettingsBtn.setPosition(200, 290);
 	gameSettingsBtn.setLabel(&gameSettingsBtnTxt);
 	gameSettingsBtn.setImage(&gameSettingsBtnImg);
 	gameSettingsBtn.setTrigger(trigA);
 	gameSettingsBtn.setEffectGrow();
 
-	MenuButton mainmenuBtn(MenuButtonShape::NORMAL, EmuSettings.autoloadGame ? "Exit" : "Main Menu", ALIGN_H::CENTRE, ALIGN_V::BOTTOM, 0, -35);
+	MenuButton mainmenuBtn(zapperLayout ? MenuButtonShape::SHORT : MenuButtonShape::NORMAL, EmuSettings.autoloadGame ? "Exit" : "Main Menu",
+		ALIGN_H::CENTRE, ALIGN_V::BOTTOM, zapperLayout ? footerLeft + genieFooterW + footerGap + mainMenuFooterW / 2 : 0, -35);
 
 	MenuButton closeBtn(MenuButtonShape::SMALL, "Close", ALIGN_H::RIGHT, ALIGN_V::TOP, -50, 35, &trigHome, 20);
 	closeBtn.setSoundClick(nullptr);
@@ -1587,6 +1656,10 @@ static int MenuGame()
 	w.append(&controllerChip);
 	w.append(&genieBtn);
 	w.append(&gameSettingsBtn);
+	#ifdef HW_RVL
+	if(zapperLayout)
+		w.append(&calibrateBtn);
+	#endif
 		
 	#ifndef HW_DOL
 	controllerStatus.appendTo(w);
@@ -1602,8 +1675,15 @@ static int MenuGame()
 	menu->mainWindow.appendWithAutoRemove(&w);
 
 	// Opening from the game: Saves, the usual reason to open this menu. Coming back from one of its pages:
-	// the button that opened it.
-	switch(previousMenu)
+	// the button that opened it. Laid out again for another controller: the controller chip, where it was.
+	if(gameMenuRelayout)
+	{
+		gameMenuRelayout = false;
+		menu->mainWindow.changeFocus(&w);
+		w.resetState();
+		controllerChip.select();
+	}
+	else switch(previousMenu)
 	{
 		case MENU_GAMESETTINGS_MAPPINGS:
 			SelectButton(w, mappingBtn);
@@ -1659,10 +1739,24 @@ static int MenuGame()
 				MenuPageDisabled pageDisabled;
 				ChooseController(GuiPopover::Anchor(controllerChip));
 			}
+			// To or from the Zapper: Calibrate comes or goes at once, with the layout that goes with it
+			if((EmuSettings.controller == CTRL_ZAPPER && ZapperCalibrationAvailable()) != zapperLayout)
+			{
+				gameMenuRelayout = true;
+				return MENU_GAME;
+			}
 			menu->mainWindow.changeFocus(&w);
 			w.resetState();
 			controllerChip.select();
 		}
+		#ifdef HW_RVL
+		else if(zapperLayout && calibrateBtn.getState() == STATE::CLICKED)
+		{
+			if(!ZapperCalibrationScreen())
+				return MENU_EXIT;
+			SelectButton(w, calibrateBtn);
+		}
+		#endif
 		else if(resetBtn.getState() == STATE::CLICKED)
 		{
 			if (WindowPrompt("Reset Game", "Are you sure that you want to reset this game? Any unsaved progress will be lost.", "OK", "Cancel"))

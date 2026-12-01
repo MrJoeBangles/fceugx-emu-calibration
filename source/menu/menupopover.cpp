@@ -326,6 +326,21 @@ GuiCard& MenuPopover_Chip(UiScope& ui, int width, const char * what, std::functi
 	return chip;
 }
 
+GuiCard& MenuPopover_ChipTile(UiScope& ui, int width, int height, const char * what, std::function<void(UiText&)> value)
+{
+	GuiLabel& caption = ui.label(what).fontSize(UI_FONT_SMALL - 1).muted();
+	GuiLabel& chosen = ui.label().fontSize(UI_FONT_SMALL + 7).bind(value);
+	chosen.setMaxWidth(width - 32);
+	GuiShape& arrow = ui.own<GuiShape>(12, 7);
+	arrow.setArrow(SHAPE::TRIANGLE_DOWN, MenuBarArrowRest(), MenuBarArrowRest());
+	GuiLayout& content = ui.column().gap(6).align(LAYOUT_ALIGN::CENTRE).add(caption).add(chosen).add(arrow);
+	GuiCard& chip = ui.card();
+	// the face of the large buttons beside it: their capsule shape and their look
+	chip.size(width, height).style(MenuButtonStyle()).corners(GuiCorners(height / 2.0f)).pad(16, 8);
+	chip.add(content, GuiItem().alignCentre());
+	return chip;
+}
+
 int MenuPopover_Pick(const char * title, const std::vector<PickerItem>& items, const GuiPopover::Anchor& anchor,
 	std::function<void(int)> preview, std::function<void()> perFrame, const PickerOptions * options)
 {

@@ -32,4 +32,5 @@ class WiiInputDriver : public OgcInputDriver
 		void readGamePad(InputPadData & pad);
 
 		bool wiiVC = false;
+		int wpadEvents[4] = { 0, 0, 0, 0 }; //!< reports each Wiimote channel delivered in the latest scan
 };

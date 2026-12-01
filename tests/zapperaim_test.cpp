@@ -1,0 +1,312 @@
+/****************************************************************************
+ * Host-side checks for the Zapper sight calibration math (source/zapperaim.cpp)
+ *
+ *   tests/run_host_tests.sh
+ ***************************************************************************/
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+#include <string.h>
+#include <utility>
+
+#include "zapperaim.h"
+
+static int failures = 0;
+static int checks = 0;
+
+#define CHECK(cond, ...) do { checks++; if(!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while(0)
+
+// A deterministic generator, so a failure can be reproduced
+static unsigned int rngState = 12345;
+static double Rand01() { rngState = rngState * 1103515245u + 12345u; return ((rngState >> 8) & 0xFFFFFF) / (double)0x1000000; }
+static double RandRange(double a, double b) { return a + (b - a) * Rand01(); }
+static double Gauss() { double u = Rand01() + 1e-12, v = Rand01(); return sqrt(-2.0 * log(u)) * cos(2 * M_PI * v); }
+
+// The "true" relation a player's setup produces: IR = M * canvas + t (the inverse of what we fit)
+struct Truth { double a, b, c, d, tx, ty; };
+static ZapperAimPoint TruthIr(const Truth & T, ZapperAimPoint canvas)
+{
+	return { T.a * canvas.x + T.b * canvas.y + T.tx, T.c * canvas.x + T.d * canvas.y + T.ty };
+}
+
+// A picture as the renderer places it: 16:9-corrected NES picture, cropped 8px each side (240x224 of 256x240)
+static void Picture(double * x, double * y, double * w, double * h)
+{
+	const double frameX = 64, frameY = 0, frameW = 512, frameH = 480;
+	*x = frameX + frameW * 8.0 / 256.0;
+	*y = frameY + frameH * 8.0 / 240.0;
+	*w = frameW * 240.0 / 256.0;
+	*h = frameH * 224.0 / 240.0;
+}
+
+static void TestTargets()
+{
+	ZapperAimPoint t[ZAPPER_AIM_SHOTS];
+	ZapperAim_TargetPositions(100, 50, 400, 300, t);
+	CHECK(t[ZAPPER_AIM_CENTER].x == 300 && t[ZAPPER_AIM_CENTER].y == 200, "centre");
+	CHECK(fabs(t[ZAPPER_AIM_UPPER_LEFT].x - 140) < 1e-9 && fabs(t[ZAPPER_AIM_UPPER_LEFT].y - 80) < 1e-9, "UL %f %f", t[1].x, t[1].y);
+	CHECK(fabs(t[ZAPPER_AIM_UPPER_RIGHT].x - 460) < 1e-9 && fabs(t[ZAPPER_AIM_UPPER_RIGHT].y - 80) < 1e-9, "UR");
+	CHECK(fabs(t[ZAPPER_AIM_LOWER_LEFT].x - 140) < 1e-9 && fabs(t[ZAPPER_AIM_LOWER_LEFT].y - 320) < 1e-9, "LL");
+	CHECK(fabs(t[ZAPPER_AIM_LOWER_RIGHT].x - 460) < 1e-9 && fabs(t[ZAPPER_AIM_LOWER_RIGHT].y - 320) < 1e-9, "LR");
+}
+
+// Different X and Y scales and offsets, no noise: recovered exactly, everywhere on the picture
+static void TestSyntheticExact()
+{
+	double px, py, pw, ph;
+	Picture(&px, &py, &pw, &ph);
+	ZapperAimPoint targets[ZAPPER_AIM_SHOTS], ir[ZAPPER_AIM_SHOTS];
+	ZapperAim_TargetPositions(px, py, pw, ph, targets);
+
+	// IR units per canvas unit: 0.62 horizontally, 0.91 vertically (the stock pointer assumes one ratio for both),
+	// with the sensor bar's picture offset to one side and up
+	const Truth T = { 0.62, 0.0, 0.0, 0.91, 318.0, 141.0 };
+	for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
+		ir[i] = TruthIr(T, targets[i]);
+
+	ZapperAimFitResult r = ZapperAim_Calibrate(ir, targets, pw, ph);
+	CHECK(r.status == ZapperAimFitStatus::OK, "status %d", (int)r.status);
+	CHECK(fabs(r.profile.xx - 1.0 / 0.62) < 1e-9, "xx %.12f", r.profile.xx);
+	CHECK(fabs(r.profile.yy - 1.0 / 0.91) < 1e-9, "yy %.12f", r.profile.yy);
+	CHECK(fabs(r.profile.xy) < 1e-9 && fabs(r.profile.yx) < 1e-9, "cross terms %g %g", r.profile.xy, r.profile.yx);
+	CHECK(fabs(r.profile.x0 - (-318.0 / 0.62)) < 1e-6, "x0 %.9f", r.profile.x0);
+	CHECK(fabs(r.profile.y0 - (-141.0 / 0.91)) < 1e-6, "y0 %.9f", r.profile.y0);
+	CHECK(r.centerError < 1e-9 && r.cornerRms < 1e-9, "errors %g %g", r.centerError, r.cornerRms);
+	CHECK(fabs(r.scaleX - 1.0 / 0.62) < 1e-9 && fabs(r.scaleY - 1.0 / 0.91) < 1e-9, "scales %f %f", r.scaleX, r.scaleY);
+	CHECK(ZapperAim_IsUsable(r.profile), "usable");
+
+	// Points between the targets, and out at the very edges, land where they should
+	double worst = 0;
+	for(int gy = 0; gy <= 20; gy++)
+		for(int gx = 0; gx <= 20; gx++)
+		{
+			ZapperAimPoint c = { px + pw * gx / 20.0, py + ph * gy / 20.0 };
+			ZapperAimPoint i = TruthIr(T, c);
+			double ox, oy;
+			ZapperAim_Apply(r.profile, i.x, i.y, &ox, &oy);
+			worst = fmax(worst, hypot(ox - c.x, oy - c.y));
+		}
+	CHECK(worst < 1e-6, "grid worst %g", worst);
+
+	// The stock pointer's single aspect, by contrast, cannot line both axes up (the user's complaint)
+	const double stockScale = 640.0 / 560.0;
+	double stockErrX = fabs((T.a * 400 + T.tx) * stockScale - (T.a * 200 + T.tx) * stockScale - 200);
+	double stockErrY = fabs((T.d * 400 + T.ty) * stockScale - (T.d * 200 + T.ty) * stockScale - 200);
+	CHECK(stockErrX > 10 || stockErrY > 10, "the scenario should be one the stock map gets wrong");
+}
+
+// A small tilt and shear plus aiming noise: a close fit, the centre check passes, the five-shot fit is used
+static void TestSyntheticTiltNoise()
+{
+	double px, py, pw, ph;
+	Picture(&px, &py, &pw, &ph);
+	ZapperAimPoint targets[ZAPPER_AIM_SHOTS], ir[ZAPPER_AIM_SHOTS];
+	ZapperAim_TargetPositions(px, py, pw, ph, targets);
+
+	int okCount = 0;
+	double worstGrid = 0;
+	for(int trial = 0; trial < 500; trial++)
+	{
+		const double ang = RandRange(-4, 4) * M_PI / 180.0;
+		const double sx = RandRange(0.35, 1.3), sy = RandRange(0.35, 1.3) * (sx / 0.8 > 1.6 ? 1.2 : 1.0);
+		const double shear = RandRange(-0.03, 0.03);
+		Truth T;
+		T.a = sx * cos(ang); T.b = -sy * sin(ang) + shear;
+		T.c = sx * sin(ang); T.d = sy * cos(ang);
+		T.tx = RandRange(100, 500); T.ty = RandRange(50, 400);
+
+		for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
+		{
+			ir[i] = TruthIr(T, targets[i]);
+			ir[i].x += Gauss() * 1.0; // about a camera unit of aiming error per shot
+			ir[i].y += Gauss() * 1.0;
+		}
+
+		ZapperAimFitResult r = ZapperAim_Calibrate(ir, targets, pw, ph);
+		if(r.status != ZapperAimFitStatus::OK)
+		{
+			CHECK(false, "trial %d status %d (centre %.2f, rms %.2f, tol %.2f)", trial, (int)r.status, r.centerError, r.cornerRms, r.tolerance);
+			continue;
+		}
+		okCount++;
+		CHECK(fabs(r.tiltDegrees) < 6.0, "tilt %f", r.tiltDegrees);
+
+		for(int gy = 0; gy <= 10; gy++)
+			for(int gx = 0; gx <= 10; gx++)
+			{
+				ZapperAimPoint c = { px + pw * gx / 10.0, py + ph * gy / 10.0 };
+				ZapperAimPoint i = TruthIr(T, c);
+				double ox, oy;
+				ZapperAim_Apply(r.profile, i.x, i.y, &ox, &oy);
+				worstGrid = fmax(worstGrid, hypot(ox - c.x, oy - c.y));
+			}
+	}
+	CHECK(okCount == 500, "ok %d/500", okCount);
+	// A camera unit of noise is 1-3 canvas units at these scales; the fit should stay within a few NES pixels
+	CHECK(worstGrid < 12.0, "worst grid error %.2f canvas units", worstGrid);
+	printf("  tilt/noise: %d/500 fitted, worst error anywhere on the picture %.2f canvas units\n", okCount, worstGrid);
+}
+
+// Degenerate sets: every one is refused, none produces a profile
+static void TestDegenerate()
+{
+	double px, py, pw, ph;
+	Picture(&px, &py, &pw, &ph);
+	ZapperAimPoint targets[ZAPPER_AIM_SHOTS], ir[ZAPPER_AIM_SHOTS];
+	ZapperAim_TargetPositions(px, py, pw, ph, targets);
+	const Truth T = { 0.8, 0.0, 0.0, 0.8, 300.0, 200.0 };
+
+	// a) all five shots at the same spot (the remote never moved)
+	for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
+		ir[i] = { 512.0, 384.0 };
+	ZapperAimFitResult r = ZapperAim_Calibrate(ir, targets, pw, ph);
+	CHECK(r.status == ZapperAimFitStatus::DEGENERATE, "same spot: status %d", (int)r.status);
+	CHECK(!r.profile.valid, "same spot: no profile");
+
+	// b) corners collinear (all along one line)
+	for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
+		ir[i] = { 300.0 + 40.0 * i, 200.0 + 30.0 * i };
+	r = ZapperAim_Calibrate(ir, targets, pw, ph);
+	CHECK(r.status == ZapperAimFitStatus::DEGENERATE, "collinear: status %d", (int)r.status);
+
+	// c) left and right swapped (mirrored)
+	for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
+		ir[i] = TruthIr(T, targets[i]);
+	std::swap(ir[ZAPPER_AIM_UPPER_LEFT], ir[ZAPPER_AIM_UPPER_RIGHT]);
+	std::swap(ir[ZAPPER_AIM_LOWER_LEFT], ir[ZAPPER_AIM_LOWER_RIGHT]);
+	r = ZapperAim_Calibrate(ir, targets, pw, ph);
+	CHECK(r.status == ZapperAimFitStatus::DEGENERATE, "mirrored: status %d", (int)r.status);
+
+	// d) top and bottom swapped
+	for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
+		ir[i] = TruthIr(T, targets[i]);
+	std::swap(ir[ZAPPER_AIM_UPPER_LEFT], ir[ZAPPER_AIM_LOWER_LEFT]);
+	std::swap(ir[ZAPPER_AIM_UPPER_RIGHT], ir[ZAPPER_AIM_LOWER_RIGHT]);
+	r = ZapperAim_Calibrate(ir, targets, pw, ph);
+	CHECK(r.status == ZapperAimFitStatus::DEGENERATE, "flipped: status %d", (int)r.status);
+
+	// e) one axis barely moves (the remote only swept sideways): implausible anisotropy
+	for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
+	{
+		ir[i] = TruthIr(T, targets[i]);
+		ir[i].y = 384.0 + (ir[i].y - 384.0) * 0.05;
+	}
+	r = ZapperAim_Calibrate(ir, targets, pw, ph);
+	CHECK(r.status == ZapperAimFitStatus::DEGENERATE, "flat: status %d", (int)r.status);
+
+	// f) NaN in a reading
+	for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
+		ir[i] = TruthIr(T, targets[i]);
+	ir[ZAPPER_AIM_LOWER_RIGHT].x = NAN;
+	r = ZapperAim_Calibrate(ir, targets, pw, ph);
+	CHECK(r.status != ZapperAimFitStatus::OK, "nan: status %d", (int)r.status);
+
+	// g) one corner fired at the wrong place: the corners disagree with any affine map
+	for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
+		ir[i] = TruthIr(T, targets[i]);
+	ir[ZAPPER_AIM_LOWER_RIGHT].x -= 150;
+	r = ZapperAim_Calibrate(ir, targets, pw, ph);
+	CHECK(r.status == ZapperAimFitStatus::INCONSISTENT, "bad corner: status %d (rms %.1f)", (int)r.status, r.cornerRms);
+
+	// h) the corners are fine, the centre shot is well off: the check rejects it, Retry is offered
+	for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
+		ir[i] = TruthIr(T, targets[i]);
+	ir[ZAPPER_AIM_CENTER].x += 40; // 50 canvas units at this scale
+	r = ZapperAim_Calibrate(ir, targets, pw, ph);
+	CHECK(r.status == ZapperAimFitStatus::CENTER_MISSED, "centre miss: status %d", (int)r.status);
+	CHECK(fabs(r.centerError - 50.0) < 1e-6, "centre error %f", r.centerError);
+
+	// ...and a centre shot just inside the tolerance passes
+	ir[ZAPPER_AIM_CENTER] = TruthIr(T, targets[ZAPPER_AIM_CENTER]);
+	ir[ZAPPER_AIM_CENTER].x += (r.tolerance * 0.9) * 0.8;
+	r = ZapperAim_Calibrate(ir, targets, pw, ph);
+	CHECK(r.status == ZapperAimFitStatus::OK, "near-miss centre: status %d", (int)r.status);
+
+	// The direct fitter refuses too few or coincident points
+	ZapperAimProfile p;
+	CHECK(!ZapperAim_FitAffine(ir, targets, 2, &p), "two points");
+	ZapperAimPoint same[3] = { {1, 1}, {1, 1}, {1, 1} };
+	CHECK(!ZapperAim_FitAffine(same, targets, 3, &p), "coincident");
+}
+
+static void TestUsable()
+{
+	ZapperAimProfile p = { true, 1.14, 0.0, -100.0, 0.0, 1.14, -50.0 };
+	CHECK(ZapperAim_IsUsable(p), "plain");
+	p.valid = false;
+	CHECK(!ZapperAim_IsUsable(p), "not marked valid");
+	ZapperAimProfile z;
+	memset(&z, 0, sizeof(z));
+	CHECK(!ZapperAim_IsUsable(z), "zeroed (a fresh settings file)");
+	z.valid = true;
+	CHECK(!ZapperAim_IsUsable(z), "valid flag but zero matrix");
+	ZapperAimProfile inf = { true, INFINITY, 0, 0, 0, 1, 0 };
+	CHECK(!ZapperAim_IsUsable(inf), "infinite");
+	ZapperAimProfile neg = { true, -1.1, 0, 700, 0, 1.1, 0 };
+	CHECK(!ZapperAim_IsUsable(neg), "mirrored");
+}
+
+static void TestMedianWindow()
+{
+	ZapperAimSampleWindow w;
+	ZapperAimPoint out;
+	double spread;
+
+	// nothing yet
+	CHECK(w.capture(&out) == ZapperAimSampleWindow::Result::LOST_TRACKING, "empty window");
+
+	// eight steady readings, with one wild outlier the median ignores, then the press frame (which is
+	// left out, however far the trigger pull jerked it)
+	const float xs[8] = { 400, 401, 399, 400, 402, 400, 401, 412 };
+	const float ys[8] = { 300, 300, 301, 299, 300, 302, 300, 300 };
+	for(int i = 0; i < 8; i++)
+		w.push({ xs[i], ys[i], true });
+	w.push({ 900, 900, true }); // the press frame
+	CHECK(w.capture(&out, &spread) == ZapperAimSampleWindow::Result::OK, "steady");
+	CHECK(fabs(out.x - 400.5) < 1e-9 && fabs(out.y - 300.0) < 1e-9, "median %f %f", out.x, out.y);
+	CHECK(spread < 12.0, "spread %f", spread);
+
+	// tracking lost for most of the window
+	w.clear();
+	for(int i = 0; i < 8; i++)
+		w.push({ 400, 300, i < 3 });
+	w.push({ 400, 300, true });
+	CHECK(w.capture(&out) == ZapperAimSampleWindow::Result::LOST_TRACKING, "lost");
+
+	// exactly the minimum valid
+	w.clear();
+	for(int i = 0; i < 8; i++)
+		w.push({ 400.0f + i, 300, i >= 3 });
+	w.push({ 0, 0, false });
+	CHECK(w.capture(&out) == ZapperAimSampleWindow::Result::OK, "five of eight valid");
+	CHECK(fabs(out.x - 405.0) < 1e-9, "median of 403..407 = %f", out.x);
+
+	// sweeping across the screen while firing
+	w.clear();
+	for(int i = 0; i < 8; i++)
+		w.push({ 300.0f + 15.0f * i, 300, true });
+	w.push({ 420, 300, true });
+	CHECK(w.capture(&out) == ZapperAimSampleWindow::Result::UNSTEADY, "unsteady");
+
+	// old readings fall out of the window
+	w.clear();
+	for(int i = 0; i < 30; i++)
+		w.push({ 100, 100, false });
+	for(int i = 0; i < 8; i++)
+		w.push({ 250, 260, true });
+	w.push({ 0, 0, false });
+	CHECK(w.capture(&out) == ZapperAimSampleWindow::Result::OK && out.x == 250 && out.y == 260, "ring wraps");
+}
+
+int main()
+{
+	printf("zapperaim host tests\n");
+	TestTargets();
+	TestSyntheticExact();
+	TestSyntheticTiltNoise();
+	TestDegenerate();
+	TestUsable();
+	TestMedianWindow();
+	printf("%d checks, %d failures\n", checks, failures);
+	return failures ? 1 : 0;
+}
