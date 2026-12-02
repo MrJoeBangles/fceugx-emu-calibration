@@ -266,6 +266,20 @@ void GuiText::setMaxWidth(int width)
 	layoutValid = false;
 }
 
+int GuiText::getLineCount()
+{
+	if(!text)
+		return 0;
+	if(!wrap || maxWidth == 0)
+		return 1;
+
+	// laid out at the size draw() uses
+	fontSystem->setPixelSize(size * this->getScale());
+	if(!layoutValid || layoutGen != GuiTextRenderer::getMetricsGeneration())
+		buildLayout();
+	return lineCount;
+}
+
 int GuiText::getTextWidth()
 {
 	if(!text)

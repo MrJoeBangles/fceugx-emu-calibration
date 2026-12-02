@@ -59,6 +59,11 @@ class GuiText : public GuiElement
 		int getTextWidth();
 		//!Gets the number of characters in the (translated) text
 		int getLength() { return textLen; }
+		//!Gets the number of lines the text is drawn on: what it wraps to (see setWrap()), 1 if it doesn't wrap,
+		//!0 with no text. Together with the font size and line spacing, the height it takes.
+		int getLineCount();
+		//!Gets the pixels added to the font size for the distance between wrapped lines
+		int getLineSpacing() const { return lineSpacing; }
 		//!Gets the width of the text's widest word (words are split at spaces): the least width
 		//!that wrapping can fit the text in
 		int getLongestWordWidth();

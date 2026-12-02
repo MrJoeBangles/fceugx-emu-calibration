@@ -85,6 +85,31 @@ PixelColor Nes(int index)
 	}
 }
 
+//! This screen's text: light on black, which an interlaced picture (480i) is hardest on. A stroke one pixel high lives
+//! on one line of one field, and the deflicker filter thins it further, so each glyph is drawn four times, one pixel
+//! across and one line down, to give every stroke two lines and two pixels.
+class HeavyText : public GuiText
+{
+	public:
+		HeavyText(int size, PixelColor c) : GuiText(nullptr, size, c) {}
+
+		void draw() override
+		{
+			if(!isVisible())
+				return;
+			const int x = xoffset, y = yoffset;
+			static const int offsets[4][2] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } };
+			for(const auto & o : offsets)
+			{
+				xoffset = x + o[0];
+				yoffset = y + o[1];
+				GuiText::draw();
+			}
+			xoffset = x;
+			yoffset = y;
+		}
+};
+
 struct Picture
 {
 	float x, y, w, h;		// the visible picture on the canvas
@@ -126,12 +151,12 @@ class CalibrationView : public GuiElement
 
 			if(phase == Phase::PREVIEW)
 			{
-				// eighths, to aim at between the targets
+				// eighths, to aim at between the targets (two lines thick, so they hold steady interlaced)
 				const PixelColor grid = Rgb(46, 46, 54);
 				for(int i = 1; i < 8; i++)
 				{
-					r->drawRectangle(pic.x + pic.w * i / 8.0f - 0.5f, pic.y, 1.0f, pic.h, grid);
-					r->drawRectangle(pic.x, pic.y + pic.h * i / 8.0f - 0.5f, pic.w, 1.0f, grid);
+					r->drawRectangle(pic.x + pic.w * i / 8.0f - 1.0f, pic.y, 2.0f, pic.h, grid);
+					r->drawRectangle(pic.x, pic.y + pic.h * i / 8.0f - 1.0f, pic.w, 2.0f, grid);
 				}
 				for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
 					drawTarget(r, targets[i], 70);
@@ -286,19 +311,22 @@ bool ZapperCalibrationScreen()
 	CalibrationView view(targetArt, pic, targets);
 	SightOverlay sight(pic);
 
-	// Text: a title, a line or two under it, a status line and a hint, centred on the picture
-	// as wide as fits between the corner targets
-	const int wrapW = (int)std::min(460.0f, std::max(300.0f, pic.w * (1.0f - 2.0f * (float)ZAPPER_AIM_CORNER_INSET) - kTargetSize - 8.0f));
-	GuiText title(nullptr, 22, Rgb(255, 255, 255));
-	GuiText body(nullptr, 18, Rgb(222, 222, 228));
-	GuiText status(nullptr, 18, Rgb(255, 210, 90));
-	GuiText hint(nullptr, 16, Rgb(150, 150, 162));
+	// Text: a title, a line or two under it, a status line and a hint, centred on the picture. Each phase sets how wide
+	// it wraps, by what it has to stay clear of.
+	HeavyText title(26, Rgb(255, 255, 255));
+	HeavyText body(22, Rgb(236, 236, 240));
+	HeavyText status(22, Rgb(255, 210, 90));
+	HeavyText hint(20, Rgb(192, 192, 204));
 	GuiText * texts[] = { &title, &body, &status, &hint };
 	for(GuiText * t : texts)
-	{
 		t->setAlignment(ALIGN_H::CENTRE, ALIGN_V::TOP);
-		t->setWrap(true, wrapW);
-	}
+	auto setWrapWidth = [&](float w)
+	{
+		const int width = (int)std::max(240.0f, std::min(560.0f, w));
+		for(GuiText * t : texts)
+			t->setWrap(true, width);
+	};
+	setWrapWidth(pic.w - 48.0f);
 
 	MenuButton startBtn(MenuButtonShape::SHORT, "Start", ALIGN_H::CENTRE, ALIGN_V::TOP, 0, 0);
 	MenuButton resetAimBtn(MenuButtonShape::SHORT, "Reset Aim", ALIGN_H::CENTRE, ALIGN_V::TOP, 0, 0);
@@ -348,15 +376,10 @@ bool ZapperCalibrationScreen()
 		}
 	};
 
-	// The height a wrapped text takes (GuiText measures one line): its lines, estimated from its full width
+	// The height a wrapped text takes: its lines, each the font size plus the line spacing
 	auto textHeight = [&](GuiText * t) -> float
 	{
-		const int full = t->getTextWidth();
-		if(full <= 0)
-			return 0.0f;
-		// (lines break at spaces, so they come out shorter than the width)
-		const int lines = std::min(6, std::max(1, (int)ceilf(full * 1.3f / wrapW)));
-		return (float)(lines * (t->getFontSize() + 6));
+		return (float)(t->getLineCount() * (t->getFontSize() + t->getLineSpacing()));
 	};
 
 	// Stacks the text from `top` down; returns where it ends
@@ -400,10 +423,12 @@ bool ZapperCalibrationScreen()
 		status.setColor(Rgb(255, 210, 90));
 		status.setText(nullptr);
 		hint.setText(nullptr);
+		title.setFontSize(p == Phase::CAPTURE ? 24 : 26); // the capture instruction fits one line
 
 		switch(p)
 		{
 			case Phase::INTRO:
+				setWrapWidth(pic.w - 48.0f);
 				title.setText("Zapper Calibration");
 				body.setText("Carefully shoot at the targets using the sights.");
 				showIntroStatus();
@@ -426,19 +451,23 @@ bool ZapperCalibrationScreen()
 					// a trigger still held from before (say, the Start click with a remapped trigger) is not a shot
 					armed[c] = !(controller[c] && (controller[c]->getPadData().hw_buttons_h[INPUT_HW_WIIMOTE] & fire));
 				}
+				// only one target is up at a time, and the text keeps to the other half: it can use the full width
+				setWrapWidth(pic.w - 32.0f);
 				title.setText("Carefully shoot at the targets using the sights.");
-				hint.setText("HOME: cancel");
 				placeRow({}, 0, nullptr);
 				break;
 
 			case Phase::PREVIEW:
+				// below the corner targets and above the centre one: nothing beside it
+				setWrapWidth(pic.w - 32.0f);
 				title.setText("Check your aim");
-				body.setText("Sweep the crosshair over the picture: it shows where the Zapper will hit.");
+				body.setText("The crosshair shows where the Zapper will hit.");
 				placeText(upperY + kTargetSize * 0.5f + 8.0f);
 				placeRow({ &saveBtn, &retryBtn, &cancelBtn }, (centerY + lowerY) * 0.5f, &saveBtn);
 				break;
 
 			case Phase::FAILED:
+				setWrapWidth(pic.w - 48.0f);
 				title.setText("That calibration can't be used");
 				placeRow({ &retryBtn, &cancelBtn }, centerY + 110.0f, &retryBtn);
 				break;
@@ -449,9 +478,9 @@ bool ZapperCalibrationScreen()
 	// The capture text sits on the other side of the centre from the target being shot at
 	auto placeCaptureText = [&]()
 	{
-		body.setFormat("Target %d of %d", current + 1, ZAPPER_AIM_SHOTS);
+		body.setFormat("Target %d of %d  -  HOME cancels", current + 1, ZAPPER_AIM_SHOTS);
 		const ZapperAimPoint & t = targets[current];
-		const float gap = kTargetSize * 0.5f + 16.0f;
+		const float gap = kTargetSize * 0.5f + 12.0f;
 		if(current == ZAPPER_AIM_CENTER || t.y < centerY)
 			placeText(centerY + gap);
 		else
