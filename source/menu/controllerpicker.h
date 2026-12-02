@@ -19,3 +19,12 @@ const char * ControllerChipValue();
  * a choice is made or it is closed. Sets EmuSettings.controller. True if a controller was chosen.
  */
 bool ChooseController(const GuiPopover::Anchor& anchor);
+
+/** What the Zapper Crosshair setting (EmuSettings.crosshair) is now, translated: what its chip shows. */
+const char * ZapperSightChipValue();
+
+/**
+ * Runs the Zapper Crosshair popover (On, Off, Bullet Hole) beside `anchor`, over the screen that is showing (which the
+ * caller has disabled), until a choice is made or it is closed. Sets EmuSettings.crosshair. True if one was chosen.
+ */
+bool ChooseZapperSight(const GuiPopover::Anchor& anchor);

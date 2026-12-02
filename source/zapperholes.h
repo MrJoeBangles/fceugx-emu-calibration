@@ -19,7 +19,7 @@
 //! A hole shows at full strength for this long after the shot: the game's light gun flash comes in the frames just
 //! after the trigger is pulled. Then it fades out over ZAPPER_HOLE_FADE_MS.
 #define ZAPPER_HOLE_HOLD_MS 50.0
-#define ZAPPER_HOLE_FADE_MS 20.0
+#define ZAPPER_HOLE_FADE_MS 40.0
 
 //! The video drivers that draw the holes: Wii's and GameCube's. The Wii U's doesn't, so there the setting is only
 //! On or Off.
@@ -32,11 +32,8 @@
 //! Holes on screen at once (more would need shots closer together than the hold)
 #define ZAPPER_HOLE_MAX 8
 
-//! The bullet hole art (data/images/bullet_hole.png) is ZAPPER_HOLE_ART_SIZE pixels square, drawn at that size on a
-//! 640x480 picture, and its pixel (ZAPPER_HOLE_ART_CENTER, ZAPPER_HOLE_ART_CENTER) - the middle one - goes on the
-//! hit point
-#define ZAPPER_HOLE_ART_SIZE 39
-#define ZAPPER_HOLE_ART_CENTER 19
+//! The bullet hole art (data/images/bullet_hole.png, 85x84) is drawn at its own size on a 640x480 picture, with its
+//! middle on the hit point
 
 struct ZapperHole
 {

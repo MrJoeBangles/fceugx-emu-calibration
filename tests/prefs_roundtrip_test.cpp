@@ -215,6 +215,23 @@ static void TestZapperSight()
 	}
 }
 
+// Minimize Latency: kept through a save and load; off when the file doesn't have it
+static void TestMinimizeLatency()
+{
+	for(int on = 0; on < 2; on++)
+	{
+		memset(&EmuSettings, 0, sizeof(EmuSettings));
+		EmuSettings.zapperMinimizeLatency = on;
+		std::string xml;
+		CHECK(RoundTrip(&xml) > 0 && EmuSettings.zapperMinimizeLatency == (bool)on, "Minimize Latency %d round trip", on);
+		CHECK(xml.find(on ? "name=\"zapperMinimizeLatency\" value=\"1\"" : "name=\"zapperMinimizeLatency\" value=\"0\"") != std::string::npos, "written");
+	}
+	const char * old = "<?xml version=\"1.0\"?>\n<file><section name=\"Controller\"><setting name=\"controller\" value=\"2\"/></section></file>\n";
+	memset(&EmuSettings, 0, sizeof(EmuSettings));
+	strcpy((char *)savebuffer, old);
+	CHECK(decodePrefsData() && !EmuSettings.zapperMinimizeLatency, "a file from before it: off");
+}
+
 int main()
 {
 	printf("settings.xml round trip\n");
@@ -222,6 +239,7 @@ int main()
 	TestProfileRoundTrip();
 	TestNoProfile();
 	TestZapperSight();
+	TestMinimizeLatency();
 	printf("%d checks, %d failures\n", checks, failures);
 	return failures ? 1 : 0;
 }

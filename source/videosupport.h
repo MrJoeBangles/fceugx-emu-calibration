@@ -49,6 +49,15 @@ void ClearScreenshot();
 void TakeScreenshot();
 void Check3D();
 
+// Minimize Latency (the in-game menu's Zapper page): while the Zapper is the controller, the video post-processing is
+// off - no upscaling filter, scanlines, bilinear filtering or hardware softening - whatever Game Settings > Video says.
+// Those settings are kept (they come back with another controller); the video driver reads them through these.
+bool MinimizeLatencyActive();
+int VideoUpscalingFilterInUse();
+bool VideoScanlinesInUse();
+bool VideoBilinearFilterInUse();
+int VideoHardwareSoftenInUse();
+
 typedef struct
 {
 	u8 * buffer;

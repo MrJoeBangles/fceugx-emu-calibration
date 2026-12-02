@@ -218,6 +218,7 @@ struct SEmuSettings
 	int		hideOverscan; // 0 = off, 1 = vertical, 2 = horizontal, 3 = both
 
 	int		crosshair;	// ZAPPER_SIGHT_*
+	bool	zapperMinimizeLatency;	// while the Zapper is the controller, no video post-processing (see videosupport.h)
 	bool	spriteLimit;
 	bool	gameGenie;
 	int		timing;

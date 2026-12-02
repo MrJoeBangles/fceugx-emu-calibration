@@ -60,26 +60,27 @@ static void TestFrameByFrame()
 {
 	float k[16];
 
-	// 60 Hz: four frames at full strength (the shot's frame and the three after it, the light gun flash), one
-	// faint one (the 20 ms fade is just over a frame), then nothing
+	// 60 Hz: four frames at full strength (the shot's frame and the three after it, the light gun flash), two
+	// fading (the 40 ms fade is just over two frames), then nothing
 	int n = FramesShown(NTSC_FRAME, k);
 	printf("  60 Hz frames after the shot:");
 	for(int i = 0; i < n + 1; i++)
 		printf(" %.2f", k[i]);
 	printf("\n");
 	CHECK(k[0] == 1.0f && k[1] == 1.0f && k[2] == 1.0f && k[3] == 1.0f, "60 Hz: full for the first four frames");
-	CHECK(k[4] > 0.05f && k[4] < 0.5f, "60 Hz: fading on the fifth: %.3f", k[4]);
-	CHECK(n == 5 && k[5] == 0.0f, "60 Hz: gone from the sixth (shown on %d)", n);
+	CHECK(k[4] > 0.5f && k[4] < 0.65f, "60 Hz: fading on the fifth: %.3f", k[4]);
+	CHECK(k[5] > 0.1f && k[5] < 0.25f, "60 Hz: fainter on the sixth: %.3f", k[5]);
+	CHECK(n == 6 && k[6] == 0.0f, "60 Hz: gone from the seventh (shown on %d)", n);
 
-	// 50 Hz: frames are 20 ms, so three full, one half way, then nothing
+	// 50 Hz: frames are 20 ms, so three full, then three quarters and a quarter, then nothing
 	n = FramesShown(PAL_FRAME, k);
 	printf("  50 Hz frames after the shot:");
 	for(int i = 0; i < n + 1; i++)
 		printf(" %.2f", k[i]);
 	printf("\n");
 	CHECK(k[0] == 1.0f && k[1] == 1.0f && k[2] == 1.0f, "50 Hz: full for the first three frames");
-	CHECK(k[3] > 0.4f && k[3] < 0.6f, "50 Hz: half on the fourth: %.3f", k[3]);
-	CHECK(n == 4, "50 Hz: gone from the fifth (shown on %d)", n);
+	CHECK(fabsf(k[3] - 0.75f) < 0.01f && fabsf(k[4] - 0.25f) < 0.01f, "50 Hz: 3/4 then 1/4: %.3f %.3f", k[3], k[4]);
+	CHECK(n == 5, "50 Hz: gone from the sixth (shown on %d)", n);
 }
 
 static void TestHolesAndOrder()
@@ -103,7 +104,7 @@ static void TestHolesAndOrder()
 	t.advance(NTSC_FRAME * 3);
 	n = t.visible(h, ZAPPER_HOLE_MAX);
 	CHECK(n == 2 && h[0].strength < 1.0f && h[1].strength == 1.0f, "the older one fades first: %.2f %.2f", n > 0 ? h[0].strength : -1, n > 1 ? h[1].strength : -1);
-	t.advance(NTSC_FRAME);
+	t.advance(NTSC_FRAME * 2);
 	n = t.visible(h, ZAPPER_HOLE_MAX);
 	CHECK(n == 1 && h[0].x == 30, "then only the newer one: %d", n);
 

@@ -52,6 +52,8 @@ GuiOptionBrowser::GuiOptionBrowser(int w, int h, OptionList * l)
 	dragging = false;
 	col1X = OB_TEXT_X;
 	col2X = 400;
+	for(int i = 0; i < MAX_OPTIONS; i++)
+		dimmed[i] = false;
 
 	const GuiTheme& theme = GuiTheme::current();
 	rowWidth = w - OB_PAD - OB_ROW_GAP - OB_SB_WIDTH - OB_SB_INSET;
@@ -354,6 +356,15 @@ void GuiOptionBrowser::triggerUpdate()
 	listChanged = true;
 }
 
+void GuiOptionBrowser::setDimmed(int option, bool dim)
+{
+	if(option >= 0 && option < MAX_OPTIONS && dimmed[option] != dim)
+	{
+		dimmed[option] = dim;
+		listChanged = true;
+	}
+}
+
 void GuiOptionBrowser::resetText()
 {
 	int next = listOffset;
@@ -435,6 +446,9 @@ void GuiOptionBrowser::update(InputController * controller)
 
 				optionTxt[i]->setText(options->name[next]);
 				optionVal[i]->setText(options->value[next]);
+				const GuiTheme& theme = GuiTheme::current();
+				optionTxt[i]->setColor(dimmed[next] ? theme.textMuted : theme.text);
+				optionVal[i]->setColor(dimmed[next] ? theme.textMuted : theme.accentDark);
 				optionIndex[i] = next;
 				next = this->findMenuItem(next, 1);
 			}

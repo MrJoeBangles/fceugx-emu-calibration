@@ -727,6 +727,114 @@ static int WindowPrompt(const char *title, const char *msg, const char *btn1Labe
 	return choice;
 }
 
+#ifdef HW_RVL
+/****************************************************************************
+ * ZapperTipsPrompt
+ *
+ * The Zapper page's Tips: a dialog like WindowPrompt's, sized to its text, a
+ * heading and a list with hanging bullets. Bold, for an interlaced picture.
+ ***************************************************************************/
+static void ZapperTipsPrompt()
+{
+	if(!menu || platform->getStatus() != Status::Running) // no UI without the foreground
+		return;
+
+	static const char * heading = "To keep latency as low as possible:";
+	static const char * tips[] = {
+		"Set your TV to its Game mode, if it has one.",
+		"Turn on Minimize Latency, to turn off all video post-processing while the Zapper is in use.",
+		"Set the Crosshair to Off or Bullet Hole.",
+		"480i (the Wii's AV cable) may be slower than 480p (component cables).",
+	};
+	const int tipCount = sizeof(tips) / sizeof(tips[0]);
+
+	const int dlgW = 560;
+	const int pad = 28;
+	const int indent = 22;	// the text after a bullet; wrapped lines line up with it
+	const int fontSize = 20;
+	const PixelColor ink = (PixelColor){0, 0, 0, 255};
+
+	auto height = [](GuiText& t) { return t.getLineCount() * (t.getFontSize() + t.getLineSpacing()); };
+
+	GuiText headingTxt(heading, fontSize, ink);
+	headingTxt.setBold(true);
+	headingTxt.setWrap(true, dlgW - 2 * pad);
+	headingTxt.setAlignment(ALIGN_H::LEFT, ALIGN_V::TOP);
+	int y = MENU_DIALOG_HEADER_H + 18;
+	headingTxt.setPosition(pad, y);
+	y += height(headingTxt) + 10;
+
+	std::vector<std::unique_ptr<GuiText>> dots, items;
+	for(int i = 0; i < tipCount; i++)
+	{
+		dots.emplace_back(new GuiText("•", fontSize, ink));
+		dots.back()->setBold(true);
+		dots.back()->setAlignment(ALIGN_H::LEFT, ALIGN_V::TOP);
+		dots.back()->setPosition(pad + 4, y);
+
+		items.emplace_back(new GuiText(tips[i], fontSize, ink));
+		items.back()->setBold(true);
+		items.back()->setWrap(true, dlgW - 2 * pad - indent);
+		items.back()->setAlignment(ALIGN_H::LEFT, ALIGN_V::TOP);
+		items.back()->setPosition(pad + indent, y);
+		y += height(*items.back()) + 8;
+	}
+	const int dlgH = y + 14 + MENU_BTN_NORMAL_H + 22;
+
+	GuiWindow promptWindow(dlgW, dlgH);
+	promptWindow.setAlignment(ALIGN_H::CENTRE, ALIGN_V::MIDDLE);
+
+	MenuDialogShape dialogBoxImg(dlgW, dlgH, MENU_DIALOG_HEADER_H);
+
+	GuiText titleTxt("Tips", 26, (PixelColor){255, 255, 255, 255});
+	titleTxt.setAlignment(ALIGN_H::CENTRE, ALIGN_V::TOP);
+	titleTxt.setPosition(0, MENU_DIALOG_TITLE_Y);
+
+	GuiTrigger trigB;
+	trigB.setSecondaryTrigger();
+
+	GuiText okTxt("OK", 22, ink);
+	MenuButtonShape okImg(MenuButtonShape::NORMAL);
+	GuiButton okBtn(MENU_BTN_NORMAL_W, MENU_BTN_NORMAL_H);
+	okBtn.setAlignment(ALIGN_H::CENTRE, ALIGN_V::BOTTOM);
+	okBtn.setPosition(0, -22);
+	okBtn.setLabel(&okTxt);
+	okBtn.setImage(&okImg);
+	okBtn.setTrigger(trigA);
+	okBtn.setTrigger(&trigB);
+	okBtn.setState(STATE::SELECTED);
+	okBtn.setEffectGrow();
+
+	promptWindow.append(&dialogBoxImg);
+	promptWindow.append(&titleTxt);
+	promptWindow.append(&headingTxt);
+	for(int i = 0; i < tipCount; i++)
+	{
+		promptWindow.append(dots[i].get());
+		promptWindow.append(items[i].get());
+	}
+	promptWindow.append(&okBtn);
+
+	promptWindow.setEffect(EFFECT::SLIDE_TOP | EFFECT::SLIDE_IN, 50);
+	CancelAction();
+	menu->mainWindow.setState(STATE::DISABLED);
+	menu->mainWindow.appendWithAutoRemove(&promptWindow);
+	menu->mainWindow.changeFocus(&promptWindow);
+
+	while(okBtn.getState() != STATE::CLICKED)
+	{
+		if(!UpdateGui()) return;
+	}
+
+	promptWindow.setEffect(EFFECT::SLIDE_TOP | EFFECT::SLIDE_OUT, 50);
+	while(promptWindow.getEffect() > 0)
+	{
+		if(!UpdateGui()) return;
+	}
+	menu->mainWindow.setState(STATE::DEFAULT);
+}
+#endif
+
 /****************************************************************************
  * CancelAction
  *
@@ -1509,9 +1617,10 @@ static int MenuGame()
 {
 	int selection = MENU_NONE;
 
-	// With the Zapper (on the Wii, where the Wiimote's IR camera can be calibrated), Calibrate joins the page:
+	// With the Zapper (on the Wii, where the Wiimote's IR camera can be calibrated), Zapper joins the page - it opens
+	// the Zapper page: Calibrate, Tips, Crosshair, Minimize Latency:
 	//   Button Mappings | Saves         | Controller
-	//   Calibrate       | Game Settings | Reset
+	//   Zapper          | Game Settings | Reset
 	//   footer: Game Genie beside Main Menu
 	// Otherwise the stock layout:
 	//   Button Mappings | Saves         | Reset
@@ -1554,7 +1663,7 @@ static int MenuGame()
 
 	#ifdef HW_RVL
 	MenuIconData iconCalibrate(icon_game_calibrate_png);
-	MenuLargeButton calibrateBtn("Calibrate", &iconCalibrate, -200, row2Y);
+	MenuLargeButton calibrateBtn("Zapper", &iconCalibrate, -200, row2Y);
 	#endif
 
 	// Second row: the controller chip (a popover), Game Genie, and Game Settings
@@ -1692,6 +1801,14 @@ static int MenuGame()
 		case MENU_GAMESETTINGS:
 			SelectButton(w, gameSettingsBtn);
 			break;
+		#ifdef HW_RVL
+		case MENU_GAME_ZAPPER: // the Zapper page
+			if(zapperLayout)
+				SelectButton(w, calibrateBtn);
+			else
+				SelectButton(w, saveBtn);
+			break;
+		#endif
 		default:
 			SelectButton(w, saveBtn);
 			break;
@@ -1753,9 +1870,7 @@ static int MenuGame()
 		#ifdef HW_RVL
 		else if(zapperLayout && calibrateBtn.getState() == STATE::CLICKED)
 		{
-			if(!ZapperCalibrationScreen())
-				return MENU_EXIT;
-			SelectButton(w, calibrateBtn);
+			selection = MENU_GAME_ZAPPER;
 		}
 		#endif
 		else if(resetBtn.getState() == STATE::CLICKED)
@@ -3169,6 +3284,155 @@ static int MenuGameSettings()
 	return selection;
 }
 
+#ifdef HW_RVL
+/****************************************************************************
+ * MenuGameZapper
+ *
+ * The game menu's Zapper page (the Wii, with the Zapper as the controller):
+ *   Calibrate              | Tips
+ *   Crosshair (a popover)  | Minimize Latency (a switch)
+ ***************************************************************************/
+static int MenuGameZapper()
+{
+	int selection = MENU_NONE;
+
+	GuiText titleTxt("Zapper", 26, (PixelColor){255, 255, 255, 255});
+	titleTxt.setAlignment(ALIGN_H::LEFT, ALIGN_V::TOP);
+	titleTxt.setPosition(50,50);
+
+	MenuIconData iconCalibrate(icon_game_calibrate_png);
+
+	GuiTrigger trigHome;
+	GuiTrigger trigB;
+	trigHome.setButtonOnlyTrigger(-1, INPUT_BTN_HOME);
+	trigB.setSecondaryTrigger();
+
+	const int colX = 100;
+	const int row1Y = 120;
+	const int row2Y = 250;
+
+	MenuLargeButton calibrateBtn("Calibrate", &iconCalibrate, -colX, row1Y);
+
+	// Tips: a large button with just its label
+	GuiText tipsBtnTxt("Tips", 22, (PixelColor){0, 0, 0, 255});
+	MenuButtonShape tipsBtnImg(MenuButtonShape::LARGE, MENU_BTN_LARGE_W);
+	GuiButton tipsBtn(MENU_BTN_LARGE_W, MENU_BTN_LARGE_H);
+	tipsBtn.setAlignment(ALIGN_H::CENTRE, ALIGN_V::TOP);
+	tipsBtn.setPosition(colX, row1Y);
+	tipsBtn.setLabel(&tipsBtnTxt);
+	tipsBtn.setImage(&tipsBtnImg);
+	tipsBtn.setTrigger(trigA);
+	tipsBtn.setEffectGrow();
+
+	// Crosshair: a chip the size of the buttons, whose popover chooses On, Off or Bullet Hole
+	UiScope ui;
+	bool crosshairRequest = false;
+	GuiCard& crosshairChip = MenuPopover_ChipTile(ui, MENU_BTN_LARGE_W, MENU_BTN_LARGE_H, "CROSSHAIR", [](UiText& t){ t.set(ZapperSightChipValue()); });
+	crosshairChip.onClick([&crosshairRequest]{ crosshairRequest = true; });
+	crosshairChip.setAlignment(ALIGN_H::CENTRE, ALIGN_V::TOP);
+	crosshairChip.setPosition(-colX, row2Y);
+
+	// Minimize Latency: the label over a switch, flipped where it is (like Game Genie on the game menu)
+	GuiText latencyBtnTxt("Minimize Latency", 20, (PixelColor){0, 0, 0, 255});
+	latencyBtnTxt.setWrap(true, MENU_BTN_LARGE_W - 40);
+	latencyBtnTxt.setLineSpacing(-2);
+	latencyBtnTxt.setAlignment(ALIGN_H::CENTRE, ALIGN_V::TOP);
+	latencyBtnTxt.setPosition(0, 10);
+	MenuSwitch latencySwitch(EmuSettings.zapperMinimizeLatency);
+	latencySwitch.setAlignment(ALIGN_H::CENTRE, ALIGN_V::BOTTOM);
+	latencySwitch.setPosition(0, -12);
+	MenuButtonShape latencyBtnImg(MenuButtonShape::LARGE, MENU_BTN_LARGE_W);
+	GuiButton latencyBtn(MENU_BTN_LARGE_W, MENU_BTN_LARGE_H);
+	latencyBtn.setAlignment(ALIGN_H::CENTRE, ALIGN_V::TOP);
+	latencyBtn.setPosition(colX, row2Y);
+	latencyBtn.setLabel(&latencyBtnTxt);
+	latencyBtn.setImage(&latencyBtnImg);
+	latencyBtn.setIcon(&latencySwitch);
+	latencyBtn.setTrigger(trigA);
+	latencyBtn.setEffectGrow();
+
+	MenuButton closeBtn(MenuButtonShape::SMALL, "Close", ALIGN_H::RIGHT, ALIGN_V::TOP, -50, 35, &trigHome, 20);
+	closeBtn.setSoundClick(nullptr);
+
+	MenuButton backBtn(MenuButtonShape::NORMAL, "Go Back", ALIGN_H::LEFT, ALIGN_V::BOTTOM, 50, -35, &trigB);
+
+	GuiWindow w(platform->getVideo()->getScreenWidth(), platform->getVideo()->getScreenHeight());
+	w.append(&titleTxt);
+	w.append(&calibrateBtn);
+	w.append(&tipsBtn);
+	w.append(&crosshairChip);
+	w.append(&latencyBtn);
+	w.append(&closeBtn);
+	w.append(&backBtn);
+	ui.attachTo(w);
+
+	menu->mainWindow.appendWithAutoRemove(&w);
+	SelectButton(w, calibrateBtn);
+
+	while(selection == MENU_NONE)
+	{
+		if(!UpdateGui()) return MENU_EXIT;
+
+		if(calibrateBtn.getState() == STATE::CLICKED)
+		{
+			if(!ZapperCalibrationScreen())
+				return MENU_EXIT;
+			SelectButton(w, calibrateBtn);
+		}
+		else if(tipsBtn.getState() == STATE::CLICKED)
+		{
+			ZapperTipsPrompt();
+			SelectButton(w, tipsBtn);
+		}
+		else if(crosshairRequest)
+		{
+			crosshairRequest = false;
+			{
+				MenuPageDisabled pageDisabled;
+				ChooseZapperSight(GuiPopover::Anchor(crosshairChip));
+			}
+			menu->mainWindow.changeFocus(&w);
+			w.resetState();
+			crosshairChip.select();
+		}
+		else if(latencyBtn.getState() == STATE::CLICKED)
+		{
+			EmuSettings.zapperMinimizeLatency = !EmuSettings.zapperMinimizeLatency;
+			latencySwitch.setOn(EmuSettings.zapperMinimizeLatency);
+			// stays selected, so the button keeps its highlight and the D-pad stays on it
+			const int chan = latencyBtn.getStateChan();
+			latencyBtn.resetState();
+			latencyBtn.setState(STATE::SELECTED, chan);
+		}
+		else if(closeBtn.getState() == STATE::CLICKED)
+		{
+			selection = MENU_EXIT;
+
+			exitSound->play();
+			menu->bgTopImg.setEffect(EFFECT::SLIDE_TOP | EFFECT::SLIDE_OUT, 15);
+			closeBtn.setEffect(EFFECT::SLIDE_TOP | EFFECT::SLIDE_OUT, 15);
+			titleTxt.setEffect(EFFECT::SLIDE_TOP | EFFECT::SLIDE_OUT, 15);
+			backBtn.setEffect(EFFECT::SLIDE_BOTTOM | EFFECT::SLIDE_OUT, 15);
+			menu->bgBottomImg.setEffect(EFFECT::SLIDE_BOTTOM | EFFECT::SLIDE_OUT, 15);
+			menu->btnLogo.setEffect(EFFECT::SLIDE_BOTTOM | EFFECT::SLIDE_OUT, 15);
+
+			w.setEffect(EFFECT::FADE, -15);
+
+			while(w.getEffect() > 0)
+			{
+				if(!UpdateGui()) return MENU_EXIT;
+			}
+		}
+		else if(backBtn.getState() == STATE::CLICKED)
+		{
+			selection = MENU_GAME;
+		}
+	}
+
+	return selection;
+}
+#endif
+
 /****************************************************************************
  * MenuGameCheats
  *
@@ -3587,11 +3851,24 @@ static int MenuSettingsVideo()
 	menu->mainWindow.appendWithAutoRemove(&w);
 	menu->mainWindow.appendWithAutoRemove(&titleTxt);
 
+	// Minimize Latency (the Zapper page) holds the post-processing off while the Zapper is the controller: those rows
+	// are greyed, show what is used, and say why if clicked. The settings themselves are kept for other controllers.
+	const bool latencyLock = MinimizeLatencyActive();
+	auto lockedByLatency = [latencyLock](int option) { return latencyLock && option >= 4 && option <= 7; };
+	for(i = 4; i <= 7; i++)
+		optionBrowser.setDimmed(i, lockedByLatency(i));
+
 	while(selection == MENU_NONE)
 	{
 		if(!UpdateGui()) return MENU_EXIT;
 
 		ret = optionBrowser.getClickedOption();
+
+		if(lockedByLatency(ret))
+		{
+			WindowPrompt("Minimize Latency", "This is off while the Zapper is in use. To change it, turn off Minimize Latency on the Zapper page.", "OK", nullptr);
+			ret = -1;
+		}
 
 		switch (ret)
 		{
@@ -3710,6 +3987,15 @@ static int MenuSettingsVideo()
 			sprintf (options.value[6], "%s", GetUpscaleFilterName(EmuSettings.videoUpscalingFilter));
 #endif
 			sprintf (options.value[7], "%s", EmuSettings.videoScanlines ? "On" : "Off");
+			if(latencyLock)
+			{
+				sprintf (options.value[4], "Off (Minimize Latency)");
+				sprintf (options.value[5], "Off (Minimize Latency)");
+#if defined(HW_RVL) || defined(HW_DOL) || defined(__WIIU__)
+				sprintf (options.value[6], "%s (Minimize Latency)", GetUpscaleFilterName(VideoUpscalingFilterInUse()));
+#endif
+				sprintf (options.value[7], "Off (Minimize Latency)");
+			}
 			sprintf (options.value[8], "%.2f%%, %.2f%%", EmuSettings.videoZoomHor*100, EmuSettings.videoZoomVert*100);
 			sprintf (options.value[9], "%d, %d", EmuSettings.videoXshift, EmuSettings.videoYshift);
 
@@ -4791,6 +5077,11 @@ void MainMenu (int selection)
 			case MENU_GAMESETTINGS_CHEATS:
 				currentMenu = MenuGameCheats();
 				break;
+			#ifdef HW_RVL
+			case MENU_GAME_ZAPPER:
+				currentMenu = MenuGameZapper();
+				break;
+			#endif
 			case MENU_SETTINGS:
 				currentMenu = MenuSettings();
 				break;

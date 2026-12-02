@@ -237,6 +237,7 @@ preparePrefsData ()
 	createXMLSetting("timing", "Timing", toStr(EmuSettings.timing));
 	createXMLSetting("spriteLimit", "Sprite Limit", BtoStr(EmuSettings.spriteLimit));
 	createXMLSetting("crosshair", "Zapper Crosshair", toStr(EmuSettings.crosshair));
+	createXMLSetting("zapperMinimizeLatency", "Zapper: Minimize Latency", BtoStr(EmuSettings.zapperMinimizeLatency));
 
 	createXMLSection("Menu", "Menu Settings");
 
@@ -538,6 +539,7 @@ decodePrefsData ()
 
 	loadXMLSetting(&EmuSettings.controller, "controller");
 	loadXMLZapperSight();
+	loadXMLSetting(&EmuSettings.zapperMinimizeLatency, "zapperMinimizeLatency");
 	loadXMLSetting(&EmuSettings.turboModeEnabled, "turboModeEnabled");
 	loadXMLSetting(&EmuSettings.turboModeButton, "turboModeButton");
 	loadXMLSetting(&EmuSettings.gamepadMenuToggle, "gamepadMenuToggle");
@@ -692,6 +694,7 @@ void DefaultSettings()
 	EmuSettings.timing = TIMING_AUTOMATIC;
 	EmuSettings.controller = CTRL_PAD2; // NES pad, Four Score, Zapper
 	EmuSettings.crosshair = ZAPPER_SIGHT_CROSSHAIR; // show zapper crosshair
+	EmuSettings.zapperMinimizeLatency = false; // the Zapper keeps the Video settings
 	EmuSettings.spriteLimit = true; // enforce 8 sprite limit
 	EmuSettings.gameGenie = false;
 

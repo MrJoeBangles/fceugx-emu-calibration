@@ -33,6 +33,8 @@ class GuiOptionBrowser : public GuiElement
 		void triggerUpdate();
 		void resetText();
 		void update(InputController * c);
+		//!Shows an option greyed out: it can't be changed for now. It still answers a click, so the page can say why.
+		void setDimmed(int option, bool dim);
 		GuiText * optionVal[OPTION_PAGESIZE];
 	protected:
 		int optionIndex[OPTION_PAGESIZE];
@@ -74,4 +76,5 @@ class GuiOptionBrowser : public GuiElement
 		GuiTrigger * trigHeldA;
 
 		bool listChanged;
+		bool dimmed[MAX_OPTIONS];
 };

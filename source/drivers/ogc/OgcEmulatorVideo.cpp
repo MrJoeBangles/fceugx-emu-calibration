@@ -162,7 +162,7 @@ static GXRModeObj *tvmodes[2] = {
 static int fscale;
 
 void OgcEmulatorVideo::updateFilterScale() {
-	if (EmuSettings.videoUpscalingFilter != UPSCALE_NONE && !shutter_3d_mode && !anaglyph_3d_mode)
+	if (VideoUpscalingFilterInUse() != UPSCALE_NONE && !shutter_3d_mode && !anaglyph_3d_mode)
 	{
 		fscale = GetFilterScale();
 	}
@@ -290,7 +290,7 @@ void OgcEmulatorVideo::setupScanlineFilterTEV()
 
 bool OgcEmulatorVideo::shouldApplyScanlines()
 {
-	return EmuSettings.videoScanlines && !shutter_3d_mode && !anaglyph_3d_mode && videoDriver->getVideoMode()->efbHeight > 300;
+	return VideoScanlinesInUse() && !shutter_3d_mode && !anaglyph_3d_mode && videoDriver->getVideoMode()->efbHeight > 300;
 }
 
 /****************************************************************************
@@ -393,8 +393,8 @@ void OgcEmulatorVideo::drawSquare(Mtx v)
  * The Zapper's bullet holes (zapperholes.h), over the game quad just drawn
  * and inside the same overscan scissor, so the picture's edges clip them
  * the way they clip the game. Each is centred on its framebuffer pixel, and
- * is ZAPPER_HOLE_ART_SIZE pixels of a 640x480 picture across whatever the
- * zoom; turned to its own angle; faded by its strength. With 16:9
+ * is as many pixels of a 640x480 picture as the art has, whatever the zoom;
+ * turned to its own angle; faded by its strength. With 16:9
  * correction, it is narrowed as the game picture is, so it stays round on a
  * widescreen TV. Leaves GX as drawInit() sets it up for the game quad.
  ***************************************************************************/
@@ -456,9 +456,10 @@ void OgcEmulatorVideo::drawZapperHoles(Mtx v)
 	const float unitX = quadW / frameW * aspect;
 	const float unitY = quadH / frameH;
 
-	// From the art's centre (its pixel ZAPPER_HOLE_ART_CENTER's centre) to its edges
-	const float half = ZAPPER_HOLE_ART_SIZE * 0.5f;
-	static const float corner[4][4] = {	// x, y (down) in art pixels from the centre; s, t
+	// From the art's middle to its edges, in art pixels
+	const float halfW = holeArt->getWidth() * 0.5f;
+	const float halfH = holeArt->getHeight() * 0.5f;
+	static const float corner[4][4] = {	// x, y (down) from the middle, in half sizes; s, t
 		{ -1.0f, -1.0f, 0.0f, 0.0f },
 		{  1.0f, -1.0f, 1.0f, 0.0f },
 		{  1.0f,  1.0f, 1.0f, 1.0f },
@@ -482,8 +483,10 @@ void OgcEmulatorVideo::drawZapperHoles(Mtx v)
 		for (int k = 0; k < 4; k++)
 		{
 			// Turned on screen (y down, so a positive angle is clockwise), then into EFB pixels (y up)
-			const float dx = (c * corner[k][0] - s * corner[k][1]) * half;
-			const float dy = (s * corner[k][0] + c * corner[k][1]) * half;
+			const float ax = corner[k][0] * halfW;
+			const float ay = corner[k][1] * halfH;
+			const float dx = c * ax - s * ay;
+			const float dy = s * ax + c * ay;
 			GX_Position3f32(cx + dx * unitX, cy - dy * unitY, 0.0f);
 			GX_Color4u8(255, 255, 255, alpha);
 			GX_TexCoord2f32(corner[k][2], corner[k][3]);
@@ -1238,12 +1241,13 @@ void OgcEmulatorVideo::resetVideo()
 	GX_SetDispCopyDst (rmode->fbWidth, rmode->xfbHeight);
 	u8 sharp[7] = {0,0,21,22,21,0,0};
 	u8 soft[7] = {8,8,10,12,10,8,8};
+	const int soften = VideoHardwareSoftenInUse();
 	u8* vfilter =
-		EmuSettings.videoHardwareSoften == VIDEO_HW_SOFTEN_SHARP ? sharp
-		: EmuSettings.videoHardwareSoften == VIDEO_HW_SOFTEN_SOFT ? soft
+		soften == VIDEO_HW_SOFTEN_SHARP ? sharp
+		: soften == VIDEO_HW_SOFTEN_SOFT ? soft
 		: rmode->vfilter;
 
-	u8 vf_enable = EmuSettings.videoHardwareSoften != VIDEO_HW_SOFTEN_OFF ? GX_TRUE : GX_FALSE;
+	u8 vf_enable = soften != VIDEO_HW_SOFTEN_OFF ? GX_TRUE : GX_FALSE;
 	GX_SetCopyFilter(rmode->aa, rmode->sample_pattern, vf_enable, vfilter);
 
 	GX_SetFieldMode (rmode->field_rendering, ((rmode->viHeight / rmode->efbHeight == 2) ? GX_ENABLE : GX_DISABLE));
@@ -1268,7 +1272,7 @@ void OgcEmulatorVideo::resetVideo()
 	GX_InvalidateTexAll ();
 	GX_InitTexObj (&texobj, texturemem, NES_WIDTH*fscale, NES_HEIGHT*fscale, GX_TF_RGB5A3, GX_CLAMP, GX_CLAMP, GX_FALSE);
 
-	if (!EmuSettings.videoBilinearFilter)
+	if (!VideoBilinearFilterInUse())
 		GX_InitTexObjFilterMode(&texobj, GX_NEAR, GX_NEAR);
 	else
 		GX_InitTexObjFilterMode(&texobj, GX_LINEAR, GX_LINEAR);

@@ -36,6 +36,45 @@ unsigned short rgb555[256];	// Texture map palette
 bool AnaglyphPaletteValid = false; // Has the anaglyph palette below been generated yet?
 
 /****************************************************************************
+ * Minimize Latency
+ *
+ * Offered on the in-game menu's Zapper page (on the Wii, beside Calibrate).
+ * Of what it turns off, the upscaling filter is the one that costs time: it
+ * runs on the CPU every frame, and a frame that is late for the TV is shown
+ * a frame later. Scanlines, bilinear filtering and hardware softening are
+ * done by the GPU as the picture is drawn and copied out; they go too, so
+ * the Zapper gets the plain picture.
+ ***************************************************************************/
+bool MinimizeLatencyActive()
+{
+#ifdef HW_RVL
+	return EmuSettings.zapperMinimizeLatency && EmuSettings.controller == CTRL_ZAPPER;
+#else
+	return false;
+#endif
+}
+
+int VideoUpscalingFilterInUse()
+{
+	return MinimizeLatencyActive() ? 0 : EmuSettings.videoUpscalingFilter; // 0: UPSCALE_NONE, on every platform
+}
+
+bool VideoScanlinesInUse()
+{
+	return EmuSettings.videoScanlines && !MinimizeLatencyActive();
+}
+
+bool VideoBilinearFilterInUse()
+{
+	return EmuSettings.videoBilinearFilter && !MinimizeLatencyActive();
+}
+
+int VideoHardwareSoftenInUse()
+{
+	return MinimizeLatencyActive() ? VIDEO_HW_SOFTEN_OFF : EmuSettings.videoHardwareSoften;
+}
+
+/****************************************************************************
  * setFrameTimer()
  * change frame timings depending on whether ROM is NTSC or PAL
  ***************************************************************************/

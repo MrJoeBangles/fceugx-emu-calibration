@@ -177,7 +177,7 @@ int main(int, char *[])
 
 		currentTiming = EmuSettings.timing;
 #if defined(HW_RVL) || defined(HW_DOL)
-		SelectFilterMethod(EmuSettings.videoUpscalingFilter); // Initialize / Re-evaluate active filter
+		SelectFilterMethod(VideoUpscalingFilterInUse()); // Initialize / Re-evaluate active filter (none with Minimize Latency)
 #endif
 		autoboot = false;
 		appRequest = AppRequest::NONE;
