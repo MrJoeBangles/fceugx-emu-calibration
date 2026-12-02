@@ -53,7 +53,7 @@ static void TestProfileRoundTrip()
 
 	memset(&EmuSettings, 0, sizeof(EmuSettings));
 	EmuSettings.controller = CTRL_ZAPPER;
-	EmuSettings.crosshair = false;
+	EmuSettings.crosshair = ZAPPER_SIGHT_OFF;
 	EmuSettings.videoZoomHor = EmuSettings.videoZoomVert = 1.0f;
 	EmuSettings.zapperAim = p;
 
@@ -67,7 +67,7 @@ static void TestProfileRoundTrip()
 	for(int k = 0; k < 3; k++)
 		CHECK(SameBits(q.kx[k], p.kx[k]) && SameBits(q.ky[k], p.ky[k]), "curve term %d bit-exact: %.17g %.17g", k, q.kx[k], q.ky[k]);
 	CHECK(q.shots == 9, "targets shot: %d", q.shots);
-	CHECK(EmuSettings.controller == CTRL_ZAPPER && !EmuSettings.crosshair, "the neighbouring settings survive too");
+	CHECK(EmuSettings.controller == CTRL_ZAPPER && EmuSettings.crosshair == ZAPPER_SIGHT_OFF, "the neighbouring settings survive too");
 
 	// Same aim everywhere across the IR camera's range
 	double worst = 0;
@@ -178,12 +178,50 @@ static void TestNoProfile()
 	CHECK(RoundTrip() > 0 && !EmuSettings.zapperAim.valid, "reset aim persists");
 }
 
+// Zapper Crosshair: Off, On, Bullet Hole through a save and load; the 1 and 0 an earlier version wrote; nonsense
+static void TestZapperSight()
+{
+	const int sights[] = { ZAPPER_SIGHT_OFF, ZAPPER_SIGHT_CROSSHAIR, ZAPPER_SIGHT_BULLET_HOLE };
+	for(int sight : sights)
+	{
+		memset(&EmuSettings, 0, sizeof(EmuSettings));
+		EmuSettings.crosshair = sight;
+		std::string xml;
+		CHECK(RoundTrip(&xml) > 0 && EmuSettings.crosshair == sight, "Zapper Crosshair %d round trip: got %d", sight, EmuSettings.crosshair);
+		char want[64];
+		snprintf(want, sizeof(want), "name=\"crosshair\" value=\"%d\"", sight);
+		CHECK(xml.find(want) != std::string::npos, "written as %s", want);
+	}
+
+	struct { const char * value; int before; int after; } files[] = {
+		{ "1", ZAPPER_SIGHT_OFF, ZAPPER_SIGHT_CROSSHAIR },		// an earlier version's On
+		{ "0", ZAPPER_SIGHT_CROSSHAIR, ZAPPER_SIGHT_OFF },		// and Off
+		{ "true", ZAPPER_SIGHT_OFF, ZAPPER_SIGHT_CROSSHAIR },
+		{ "FALSE", ZAPPER_SIGHT_CROSSHAIR, ZAPPER_SIGHT_OFF },
+		{ "2", ZAPPER_SIGHT_OFF, ZAPPER_SIGHT_BULLET_HOLE },
+		{ "3", ZAPPER_SIGHT_CROSSHAIR, ZAPPER_SIGHT_CROSSHAIR },	// not a setting: left as it was
+		{ "-1", ZAPPER_SIGHT_BULLET_HOLE, ZAPPER_SIGHT_BULLET_HOLE },
+		{ "on", ZAPPER_SIGHT_OFF, ZAPPER_SIGHT_OFF },
+		{ "", ZAPPER_SIGHT_CROSSHAIR, ZAPPER_SIGHT_CROSSHAIR },
+	};
+	for(const auto & f : files)
+	{
+		std::string doc = std::string("<?xml version=\"1.0\"?>\n<file><section name=\"Controller\">"
+			"<setting name=\"crosshair\" value=\"") + f.value + "\"/></section></file>\n";
+		memset(&EmuSettings, 0, sizeof(EmuSettings));
+		EmuSettings.crosshair = f.before;
+		strcpy((char *)savebuffer, doc.c_str());
+		CHECK(decodePrefsData() && EmuSettings.crosshair == f.after, "crosshair=\"%s\" over %d: got %d, want %d", f.value, f.before, EmuSettings.crosshair, f.after);
+	}
+}
+
 int main()
 {
 	printf("settings.xml round trip\n");
 	savebuffer = (unsigned char *)calloc(1, SAVEBUFFERSIZE);
 	TestProfileRoundTrip();
 	TestNoProfile();
+	TestZapperSight();
 	printf("%d checks, %d failures\n", checks, failures);
 	return failures ? 1 : 0;
 }

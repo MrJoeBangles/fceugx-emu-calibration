@@ -37,6 +37,7 @@
 #include "menupopover.h"
 #include "controllerpicker.h"
 #include "zappercalibration.h"
+#include "zapperholes.h"
 #include "fceuload.h"
 #include "filelist.h"
 #include "cheatmgr.h"
@@ -3780,7 +3781,13 @@ static int MenuSettingsEmulation()
 				break;
 
 			case 2:
-				EmuSettings.crosshair = !EmuSettings.crosshair;
+				// On, Off, Bullet Hole
+				if (EmuSettings.crosshair == ZAPPER_SIGHT_CROSSHAIR)
+					EmuSettings.crosshair = ZAPPER_SIGHT_OFF;
+				else if (EmuSettings.crosshair == ZAPPER_SIGHT_OFF && ZAPPER_HOLES_SUPPORTED)
+					EmuSettings.crosshair = ZAPPER_SIGHT_BULLET_HOLE;
+				else
+					EmuSettings.crosshair = ZAPPER_SIGHT_CROSSHAIR;
 				break;
 		}
 
@@ -3797,7 +3804,12 @@ static int MenuSettingsEmulation()
 			}
 
 			sprintf (options.value[1], "%s", EmuSettings.spriteLimit ? "On" : "Off");
-			sprintf (options.value[2], "%s", EmuSettings.crosshair ? "On" : "Off");
+			switch(EmuSettings.crosshair)
+			{
+				case ZAPPER_SIGHT_OFF: sprintf (options.value[2], "Off"); break;
+				case ZAPPER_SIGHT_BULLET_HOLE: sprintf (options.value[2], "Bullet Hole"); break;
+				default: sprintf (options.value[2], "On"); break;
+			}
 
 			optionBrowser.triggerUpdate();
 		}

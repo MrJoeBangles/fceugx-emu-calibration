@@ -20,11 +20,12 @@ extern GXRModeObj PAL_240p;
 extern GXRModeObj NTSC_240p;
 
 class OgcVideoDriver;
+class GuiImageData;
 
 class OgcEmulatorVideo : public EmulatorVideoDriver
 {
 	public:
-		OgcEmulatorVideo() : videoDriver(nullptr), updateVideo(true), frameX(0), frameY(0), frameW(0), frameH(0) {}
+		OgcEmulatorVideo() : videoDriver(nullptr), updateVideo(true), frameX(0), frameY(0), frameW(0), frameH(0), holeArt(nullptr) {}
 
 		void init(VideoDriver* videoDriver) override;
 		void resetVideo() override;
@@ -52,6 +53,7 @@ class OgcEmulatorVideo : public EmulatorVideoDriver
 		bool shouldApplyScanlines();
 		void drawInit();
 		void drawSquare(Mtx v);
+		void drawZapperHoles(Mtx v);
 		void resetFbWidth(int width, GXRModeObj *rmode);
 		void untileRGB5A3ToRGB24(const void * tiledTexture, int tex_w, uint32_t crop_x, uint32_t crop_y, uint32_t crop_w, uint32_t crop_h, uint8_t* dst);
 		uint8_t getBorderWidth();
@@ -63,4 +65,7 @@ class OgcEmulatorVideo : public EmulatorVideoDriver
 		// The game quad's on-screen rect in UI-canvas pixels (top-left x/y, size w/h)
 		// Recomputed by updateScaling(); used to map the pointer to the frame.
 		float frameX, frameY, frameW, frameH;
+
+		// The Zapper's bullet hole (Zapper Crosshair: Bullet Hole), decoded the first time a hole is drawn
+		GuiImageData* holeArt;
 };

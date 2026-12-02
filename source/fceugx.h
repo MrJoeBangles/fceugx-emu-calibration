@@ -105,6 +105,14 @@ enum {
 	VIDEOMODE_LENGTH
 };
 
+// Zapper Crosshair (EmuSettings.crosshair). An earlier version saved On and Off as 1 and 0.
+enum {
+	ZAPPER_SIGHT_OFF = 0,
+	ZAPPER_SIGHT_CROSSHAIR,		// the crosshair, drawn into the game picture
+	ZAPPER_SIGHT_BULLET_HOLE,	// no crosshair: a bullet hole shows where each shot went, for a moment
+	ZAPPER_SIGHT_LENGTH
+};
+
 enum {
 	HIDEOVERSCAN_OFF = 0,
 	HIDEOVERSCAN_VERTICAL,
@@ -209,7 +217,7 @@ struct SEmuSettings
 	int		currentPalette;
 	int		hideOverscan; // 0 = off, 1 = vertical, 2 = horizontal, 3 = both
 
-	bool	crosshair;
+	int		crosshair;	// ZAPPER_SIGHT_*
 	bool	spriteLimit;
 	bool	gameGenie;
 	int		timing;

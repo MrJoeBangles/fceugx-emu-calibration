@@ -71,7 +71,7 @@ EMUFILE_FILE* FCEUD_UTF8_fstream(const char *, const char *)
 
 bool FCEUD_ShouldDrawInputAids()
 {
-	return EmuSettings.crosshair;
+	return EmuSettings.crosshair == ZAPPER_SIGHT_CROSSHAIR;
 }
 
 // General Logging

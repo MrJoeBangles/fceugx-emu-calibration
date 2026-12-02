@@ -33,6 +33,7 @@
 #include "menu/menu.h"
 #include "fileop.h"
 #include "videosupport.h"
+#include "zapperholes.h"
 #include "pad.h"
 
 #ifdef HW_RVL
@@ -235,7 +236,7 @@ preparePrefsData ()
 
 	createXMLSetting("timing", "Timing", toStr(EmuSettings.timing));
 	createXMLSetting("spriteLimit", "Sprite Limit", BtoStr(EmuSettings.spriteLimit));
-	createXMLSetting("crosshair", "Zapper Crosshair", BtoStr(EmuSettings.crosshair));
+	createXMLSetting("crosshair", "Zapper Crosshair", toStr(EmuSettings.crosshair));
 
 	createXMLSection("Menu", "Menu Settings");
 
@@ -357,6 +358,29 @@ static bool zapperAimRejected = false;
 bool ZapperAimSavedButUnusable()
 {
 	return zapperAimRejected && !EmuSettings.zapperAim.valid;
+}
+
+// Zapper Crosshair: Off, On or Bullet Hole. An earlier version saved On and Off as 1 and 0, which still read the same;
+// anything else leaves the setting as it was.
+static void loadXMLZapperSight()
+{
+	item = mxmlFindElement(xml, xml, "setting", "name", "crosshair", MXML_DESCEND);
+	const char * tmp = item ? mxmlElementGetAttr(item, "value") : nullptr;
+	if(!tmp)
+		return;
+
+	int sight = -1;
+	if(strcasecmp(tmp, "true") == 0)
+		sight = ZAPPER_SIGHT_CROSSHAIR;
+	else if(strcasecmp(tmp, "false") == 0)
+		sight = ZAPPER_SIGHT_OFF;
+	else if(*tmp >= '0' && *tmp <= '9')
+		sight = atoi(tmp);
+
+	if(sight == ZAPPER_SIGHT_BULLET_HOLE && !ZAPPER_HOLES_SUPPORTED)
+		sight = ZAPPER_SIGHT_OFF; // no crosshair, as asked; this one can't show the holes
+	if(sight >= ZAPPER_SIGHT_OFF && sight < ZAPPER_SIGHT_LENGTH)
+		EmuSettings.crosshair = sight;
 }
 
 static void loadXMLZapperAim()
@@ -513,7 +537,7 @@ decodePrefsData ()
 	// Controller Settings
 
 	loadXMLSetting(&EmuSettings.controller, "controller");
-	loadXMLSetting(&EmuSettings.crosshair, "crosshair");
+	loadXMLZapperSight();
 	loadXMLSetting(&EmuSettings.turboModeEnabled, "turboModeEnabled");
 	loadXMLSetting(&EmuSettings.turboModeButton, "turboModeButton");
 	loadXMLSetting(&EmuSettings.gamepadMenuToggle, "gamepadMenuToggle");
@@ -667,7 +691,7 @@ void DefaultSettings()
 
 	EmuSettings.timing = TIMING_AUTOMATIC;
 	EmuSettings.controller = CTRL_PAD2; // NES pad, Four Score, Zapper
-	EmuSettings.crosshair = true; // show zapper crosshair
+	EmuSettings.crosshair = ZAPPER_SIGHT_CROSSHAIR; // show zapper crosshair
 	EmuSettings.spriteLimit = true; // enforce 8 sprite limit
 	EmuSettings.gameGenie = false;
 

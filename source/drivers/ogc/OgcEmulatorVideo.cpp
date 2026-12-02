@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <math.h>
 #include <ogc/texconv.h>
 #include <ogc/machine/processor.h>
 
@@ -22,7 +23,10 @@
 #include "../../videosupport.h"
 #include "../../menu/menu.h"
 #include "../../pad.h"
+#include "../../zapperholes.h"
+#include "../../libgui/GuiImageData.h"
 #include "videofilters.h"
+#include "bullet_hole_png.h"
 
 /*** 3D GX ***/
 #define TEX_WIDTH 512
@@ -381,6 +385,116 @@ void OgcEmulatorVideo::drawSquare(Mtx v)
 		guMtxIdentity(texMtx);
 		GX_LoadTexMtxImm(texMtx, GX_TEXMTX1, GX_MTX2x4);
 	}
+}
+
+/****************************************************************************
+ * drawZapperHoles
+ *
+ * The Zapper's bullet holes (zapperholes.h), over the game quad just drawn
+ * and inside the same overscan scissor, so the picture's edges clip them
+ * the way they clip the game. Each is centred on its framebuffer pixel, and
+ * is ZAPPER_HOLE_ART_SIZE pixels of a 640x480 picture across whatever the
+ * zoom; turned to its own angle; faded by its strength. With 16:9
+ * correction, it is narrowed as the game picture is, so it stays round on a
+ * widescreen TV. Leaves GX as drawInit() sets it up for the game quad.
+ ***************************************************************************/
+void OgcEmulatorVideo::drawZapperHoles(Mtx v)
+{
+	ZapperHole holes[ZAPPER_HOLE_MAX];
+	const int count = zapperHoles.visible(holes, ZAPPER_HOLE_MAX);
+	if (count == 0 || !(frameW > 0.0f) || !(frameH > 0.0f))
+		return;
+
+	if (!holeArt)
+		holeArt = new GuiImageData(bullet_hole_png);
+	if (!holeArt->getTexture())
+		return;
+
+	GXTexObj holeTex;
+	GX_InitTexObj(&holeTex, holeArt->getTexture(), holeArt->getWidth(), holeArt->getHeight(), GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE);
+	GX_InitTexObjFilterMode(&holeTex, GX_LINEAR, GX_LINEAR); // turned to any angle: filtered, not blocky
+	GX_LoadTexObj(&holeTex, GX_TEXMAP3); // the game's frame stays on TEXMAP0, the scanlines on TEXMAP1
+
+	// Position, colour (its alpha is the fade) and texture coordinate per vertex
+	GX_ClearVtxDesc();
+	GX_SetVtxDesc(GX_VA_POS, GX_DIRECT);
+	GX_SetVtxDesc(GX_VA_CLR0, GX_DIRECT);
+	GX_SetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+	GX_SetVtxAttrFmt(GX_VTXFMT5, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+	GX_SetVtxAttrFmt(GX_VTXFMT5, GX_VA_CLR0, GX_CLR_RGBA, GX_RGBA8, 0);
+	GX_SetVtxAttrFmt(GX_VTXFMT5, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
+
+	// texture x vertex colour
+	GX_SetNumChans(1);
+	GX_SetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE);
+	GX_SetNumTexGens(1);
+	GX_SetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
+	GX_SetNumTevStages(1);
+	GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP3, GX_COLOR0A0);
+	GX_SetTevOp(GX_TEVSTAGE0, GX_MODULATE);
+
+	// Blended over the game, never hidden behind it
+	GX_SetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+	GX_SetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
+
+	// The game quad's own transform: EFB pixels, origin at the centre, y up
+	Mtx m, mv;
+	guMtxIdentity(m);
+	guMtxTransApply(m, m, 0, 0, -100);
+	guMtxConcat(v, m, mv);
+	GX_LoadPosMtxImm(mv, GX_PNMTX0);
+
+	// The game quad: square[0]/[3] its left/right edges, square[1]/[7] its top/bottom
+	const float left = square[0];
+	const float top = square[1];
+	const float quadW = (float)(square[3] - square[0]);
+	const float quadH = (float)(square[1] - square[7]);
+
+	// EFB pixels per canvas unit (a 640x480 picture's pixel) across and down: the quad's size in each, so the zoom
+	// cancels out
+	const float aspect = EmuSettings.videoAspectRatioCorrection == VIDEO_ASPECT_RATIO_CORRECTION_16_9 ? 0.75f : 1.0f;
+	const float unitX = quadW / frameW * aspect;
+	const float unitY = quadH / frameH;
+
+	// From the art's centre (its pixel ZAPPER_HOLE_ART_CENTER's centre) to its edges
+	const float half = ZAPPER_HOLE_ART_SIZE * 0.5f;
+	static const float corner[4][4] = {	// x, y (down) in art pixels from the centre; s, t
+		{ -1.0f, -1.0f, 0.0f, 0.0f },
+		{  1.0f, -1.0f, 1.0f, 0.0f },
+		{  1.0f,  1.0f, 1.0f, 1.0f },
+		{ -1.0f,  1.0f, 0.0f, 1.0f },
+	};
+
+	for (int i = 0; i < count; i++)
+	{
+		const ZapperHole& h = holes[i];
+
+		// The centre of the framebuffer pixel the shot was aimed at
+		const float cx = left + (h.x + 0.5f) * quadW / NES_WIDTH;
+		const float cy = top - (h.y + 0.5f) * quadH / NES_HEIGHT;
+
+		const float c = cosf(h.angle);
+		const float s = sinf(h.angle);
+		int a = (int)(h.strength * 255.0f + 0.5f);
+		const u8 alpha = (u8)(a < 0 ? 0 : (a > 255 ? 255 : a));
+
+		GX_Begin(GX_QUADS, GX_VTXFMT5, 4);
+		for (int k = 0; k < 4; k++)
+		{
+			// Turned on screen (y down, so a positive angle is clockwise), then into EFB pixels (y up)
+			const float dx = (c * corner[k][0] - s * corner[k][1]) * half;
+			const float dy = (s * corner[k][0] + c * corner[k][1]) * half;
+			GX_Position3f32(cx + dx * unitX, cy - dy * unitY, 0.0f);
+			GX_Color4u8(255, 255, 255, alpha);
+			GX_TexCoord2f32(corner[k][2], corner[k][3]);
+		}
+		GX_End();
+	}
+
+	// Back to the game quad's state
+	GX_SetBlendMode(GX_BM_NONE, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
+	drawInit();
 }
 
 /****************************************************************************
@@ -1212,6 +1326,7 @@ void OgcEmulatorVideo::presentFrame(const uint8_t* buffer)
 
 	// render textured quad
 	drawSquare(view);
+	drawZapperHoles(view);
 	videoDriver->presentBuffer();
 }
 

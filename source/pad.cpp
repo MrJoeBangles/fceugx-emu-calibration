@@ -21,6 +21,8 @@
 #include "drivers/VideoDriver.h"
 #include "drivers/EmulatorVideoDriver.h"
 #include "zapperaim.h"
+#include "zapperholes.h"
+#include "drivers/Time.h"
 
 #define ANALOG_SENSITIVITY 30
 #define RAPID_A 		256
@@ -208,6 +210,9 @@ void SetControllers()
 		zapperdata[p] = FCEU_InitZapper(p);
 		FCEUI_SetInput(p, SI_ZAPPER, myzappers[p], 1);
 	}
+
+	zapperHoles.clear();
+	zapperHoles.seed((uint32_t)SystemTime::now());
 }
 
 // hold zapper cursor positions
@@ -313,6 +318,37 @@ static void UpdateCursorPosition(int chan)
 }
 
 /****************************************************************************
+ * Bullet holes (Zapper Crosshair: Bullet Hole)
+ *
+ * A shot is the shoot button going down on any controller - the moment FCE
+ * Ultra starts the Zapper's trigger pulse - at the framebuffer pixel the
+ * Zapper is aimed at, the one it reads the light from. GetJoy() runs once per
+ * emulated frame, after that frame is shown and before the next one, which is
+ * the one the shot is fired in; the hole is drawn from that frame on.
+ ***************************************************************************/
+static bool zapperShootHeld = false;	// this frame, on any controller
+static bool zapperShootWasHeld = false;	// the frame before
+
+static void UpdateZapperHoles()
+{
+	const bool pressed = zapperShootHeld && !zapperShootWasHeld;
+	zapperShootWasHeld = zapperShootHeld;
+
+	if (EmuSettings.controller != CTRL_ZAPPER || EmuSettings.crosshair != ZAPPER_SIGHT_BULLET_HOLE)
+	{
+		zapperHoles.clear();
+		return;
+	}
+
+	// The holes age in game frames, so their timing follows the game's (a 50 Hz game's frames are longer)
+	const bool fiftyHz = FCEUI_GetCurrentVidSystem(NULL, NULL) == TIMING_PAL || EmuSettings.timing == TIMING_DENDY;
+	zapperHoles.advance(fiftyHz ? 1000.0 / 50.007 : 1000.0 / 60.0988);
+
+	if (pressed)
+		zapperHoles.shoot(pos_x, pos_y);
+}
+
+/****************************************************************************
  * Convert GC Joystick Readings to JOY
  ****************************************************************************/
 
@@ -349,6 +385,7 @@ static unsigned char DecodeJoy(unsigned short chan)
 			if (hw_held & btnmap[CTRL_ZAPPER][hw][0]) {
 				myzappers[z][2] |= 2; // Shoot
 				zapper_triggered = true;
+				zapperShootHeld = true;
 			}
 			if (hw_held & btnmap[CTRL_ZAPPER][hw][1]) {
 				if (GameInfo->type == GIT_VSUNI)
@@ -504,8 +541,10 @@ void GetJoy()
 	if(isMenuRequested())
 		appRequest = AppRequest::MENU; // go to the menu
 
+	zapperShootHeld = false;
 	for (i = 0; i < 4; i++)
 		pad[playerMapping[i]] = DecodeJoy(i);
+	UpdateZapperHoles();
 
 	JSReturn = pad[0] | pad[1] << 8 | pad[2] << 16 | pad[3] << 24;
 }

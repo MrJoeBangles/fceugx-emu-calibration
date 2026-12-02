@@ -1,5 +1,5 @@
 #!/bin/bash
-# Host-side checks for the Zapper sight calibration (not part of the Wii/GameCube/Wii U builds).
+# Host-side checks for the Zapper sight calibration and bullet holes (not part of the Wii/GameCube/Wii U builds).
 #
 #   tests/run_host_tests.sh
 #
@@ -13,6 +13,10 @@ mkdir -p "$OUT"
 echo "== zapperaim (fit, degenerate sets, capture window)"
 g++ -std=c++17 -O2 -Wall -Wextra -Isource tests/zapperaim_test.cpp source/zapperaim.cpp -o "$OUT/zapperaim_test"
 "$OUT/zapperaim_test"
+
+echo "== zapperholes (bullet hole timing, overlap, angles)"
+g++ -std=c++17 -O2 -Wall -Wextra -Isource tests/zapperholes_test.cpp source/zapperholes.cpp -o "$OUT/zapperholes_test"
+"$OUT/zapperholes_test"
 
 echo "== settings.xml round trip (the real preferences.cpp)"
 if [ ! -f build_wii/font_ttf.h ]; then

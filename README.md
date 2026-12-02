@@ -272,7 +272,7 @@ The **General Mappings** screen (reached from Button Mappings) also lets you con
 |---|---|
 | **Game Timing** | Automatic (recommended), NTSC, PAL, or Dendy — sets the console timing FCEUX emulates; Automatic detects it from the loaded ROM |
 | **Sprite Limit** | On by default, matching the real NES/Famicom's 8-sprite-per-scanline limit — the cause of the sprite flicker some games show on real hardware. Turning it off removes that limit, eliminating the flicker at the cost of hardware accuracy |
-| **Zapper Crosshair** | On/Off — shows an on-screen crosshair for Zapper light-gun aiming |
+| **Zapper Crosshair** | On/Off/Bullet Hole — On shows an on-screen crosshair for Zapper light-gun aiming; Bullet Hole shows no crosshair, but leaves a bullet hole where each shot went, for a moment (Wii and GameCube) |
 
 ### Storage
 
@@ -350,6 +350,8 @@ Press **Home** while playing to open the in-game menu (Saves, Button Mappings, R
 With the **Zapper** chosen as the controller, the in-game menu shows **Calibrate** | **Game Settings** | **Reset** across its lower row (Game Genie moves beside Main Menu). Calibrate covers the screen with the game picture's outline, exactly where the game draws it (aspect ratio correction, zoom, position and cropping included). Choose **Quick: 5 targets** or **Precise: 9 targets**, then, holding the Wiimote the way you play, carefully shoot each target using the sights, with the Zapper's fire button. Quick's targets are the center, then the upper left, upper right, lower left and lower right corners; Precise adds the middle of each edge (center first, then clockwise from the upper left), for the best aim out to the edges of the picture.
 
 The shots fit a correction that sets the horizontal and vertical aim separately (scale, offset and a small tilt), along with the way the aim stretches toward the edges of the picture when you point from where you sit (the Wiimote's camera sees the aim move with the tangent of the angle it turns, and you may be off to one side). Quick fits a perspective correction; Precise's extra shots let it fit a curved one that follows the stretch more closely. So both axes line up across the whole picture, the corners as well as the middle. The center shot is the check on the others: if it is too far off, or the shots don't line up, you are asked to try again. Otherwise a live preview moves the Zapper crosshair with the corrected aim, so you can check points between the targets before choosing **Save**, **Retry** or **Cancel**. Nothing changes until you choose Save.
+
+To see how well you are aiming without a crosshair on screen, set **Zapper Crosshair** (Game Settings, Emulation) to **Bullet Hole**: each shot leaves a bullet hole over the game, centered on the pixel the Zapper was aimed at, through the game's light gun flash. It shows at full strength for the shot's frame and the next three (50 ms), then fades out over 20 ms, each at its own random angle; shots close together each leave their own. It is drawn over the picture, not into the game, so it never changes what the Zapper sees.
 
 **Save** writes the calibration to `settings.xml` straight away and shows where; it is used for Zapper aiming in every game, whether the **Zapper Crosshair** is on or off, and loads every time FCE Ultra GX starts. The first Calibrate screen says which calibration is in use, and **Reset Aim** there goes back to the stock aim. If the Wiimote loses sight of the sensor bar during a shot, you are told and can shoot that target again.
 
