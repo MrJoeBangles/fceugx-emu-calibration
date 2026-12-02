@@ -312,6 +312,119 @@ static void TestPointingModel()
 		N, medA, p90A, medP, p90P);
 }
 
+// Precise: the curved fitter recovers a curved map exactly, and over many rooms the nine-shot calibration follows a
+// real remote's aim closer than the five-shot one
+static void ApplyCurveTruth(const double * ax, const double * ay, double x, double y, double * X, double * Y)
+{
+	const double u = (x - 512) / 512.0, v = (y - 384) / 512.0;
+	const double f[6] = { 1, u, v, u * u, u * v, v * v };
+	*X = *Y = 0;
+	for(int k = 0; k < 6; k++) { *X += ax[k] * f[k]; *Y += ay[k] * f[k]; }
+}
+static void TestPrecise()
+{
+	// a) the fitter, exactly
+	double worst = 0;
+	for(int trial = 0; trial < 200; trial++)
+	{
+		const double ax[6] = { RandRange(250, 390), RandRange(450, 700), RandRange(-20, 20), RandRange(-40, 40), RandRange(-30, 30), RandRange(-40, 40) };
+		const double ay[6] = { RandRange(170, 310), RandRange(-20, 20), RandRange(450, 700), RandRange(-40, 40), RandRange(-30, 30), RandRange(-40, 40) };
+		ZapperAimPoint ir[9], cv[9];
+		for(int i = 0; i < 9; i++)
+		{
+			ir[i] = { RandRange(200, 820), RandRange(150, 620) };
+			ApplyCurveTruth(ax, ay, ir[i].x, ir[i].y, &cv[i].x, &cv[i].y);
+		}
+		ZapperAimProfile p;
+		if(!ZapperAim_FitCurved(ir, cv, 9, &p)) { CHECK(false, "curved fit failed"); continue; }
+		for(int k = 0; k < 50; k++)
+		{
+			const double x = RandRange(0, 1024), y = RandRange(0, 768);
+			double X, Y, ex, ey;
+			ApplyCurveTruth(ax, ay, x, y, &ex, &ey);
+			CHECK(ZapperAim_Apply(p, x, y, &X, &Y), "apply");
+			worst = fmax(worst, hypot(X - ex, Y - ey));
+		}
+	}
+	CHECK(worst < 1e-6, "curved fit worst %g", worst);
+	printf("  curved fits: worst error anywhere in the camera's view %.2g canvas units\n", worst);
+
+	// b) the layout: the centre first, the same corners as Quick, all inside the picture
+	double px, py, pw, ph;
+	Picture(&px, &py, &pw, &ph);
+	ZapperAimPoint quick[ZAPPER_AIM_MAX_SHOTS], precise[ZAPPER_AIM_MAX_SHOTS];
+	CHECK(ZapperAim_TargetLayout(ZapperAimMode::QUICK, px, py, pw, ph, quick) == ZAPPER_AIM_SHOTS, "quick count");
+	CHECK(ZapperAim_TargetLayout(ZapperAimMode::PRECISE, px, py, pw, ph, precise) == ZAPPER_AIM_PRECISE_SHOTS, "precise count");
+	CHECK(precise[0].x == quick[0].x && precise[0].y == quick[0].y, "centre first");
+	CHECK(precise[1].x == quick[ZAPPER_AIM_UPPER_LEFT].x && precise[3].x == quick[ZAPPER_AIM_UPPER_RIGHT].x &&
+		precise[5].y == quick[ZAPPER_AIM_LOWER_RIGHT].y && precise[7].x == quick[ZAPPER_AIM_LOWER_LEFT].x, "same corners");
+	for(int i = 0; i < 9; i++)
+		CHECK(precise[i].x > px && precise[i].x < px + pw && precise[i].y > py && precise[i].y < py + ph, "target %d inside", i);
+
+	// c) many rooms, a canvas unit or so of aiming noise: Precise against Quick, inside the targets and out to the edges
+	const int N = 1000;
+	static double inQ[N], inP[N], wholeP[N], wholeQ[N];
+	int okP = 0, okQ = 0, n = 0, foldRejects = 0;
+	for(int k = 0; k < N; k++)
+	{
+		Room room = { RandRange(0.8, 2.0), RandRange(1.5, 3.5), RandRange(-0.7, 0.7), RandRange(-0.1, 0.6),
+			(Rand01() < 0.5 ? -1 : 1) * RandRange(0.35, 0.6), 1300 };
+		ZapperAimPoint irQ[ZAPPER_AIM_MAX_SHOTS], irP[ZAPPER_AIM_MAX_SHOTS];
+		for(int i = 0; i < ZAPPER_AIM_SHOTS; i++) { irQ[i] = CameraSees(room, quick[i]); irQ[i].x += Gauss(); irQ[i].y += Gauss(); }
+		for(int i = 0; i < 9; i++) { irP[i] = CameraSees(room, precise[i]); irP[i].x += Gauss(); irP[i].y += Gauss(); }
+		ZapperAimFitResult rQ = ZapperAim_Calibrate(ZapperAimMode::QUICK, irQ, quick, pw, ph);
+		ZapperAimFitResult rP = ZapperAim_Calibrate(ZapperAimMode::PRECISE, irP, precise, pw, ph);
+		if(rQ.status == ZapperAimFitStatus::OK) okQ++;
+		if(rP.status == ZapperAimFitStatus::OK) okP++;
+		else if(rP.status == ZapperAimFitStatus::DEGENERATE) foldRejects++;
+		if(rQ.status != ZapperAimFitStatus::OK || rP.status != ZapperAimFitStatus::OK)
+			continue;
+		CHECK(rP.profile.shots == 9 && rQ.profile.shots == 5, "shots recorded");
+		CHECK(ZapperAim_IsUsable(rP.profile), "a Precise result is usable when loaded again");
+		double iq = 0, ip = 0, wq = 0, wp = 0;
+		for(int gy = 0; gy <= 16; gy++)
+			for(int gx = 0; gx <= 16; gx++)
+			{
+				ZapperAimPoint c = { px + pw * gx / 16.0, py + ph * gy / 16.0 };
+				ZapperAimPoint i = CameraSees(room, c);
+				double ox, oy;
+				ZapperAim_Apply(rQ.profile, i.x, i.y, &ox, &oy);
+				const double eq = hypot(ox - c.x, oy - c.y);
+				ZapperAim_Apply(rP.profile, i.x, i.y, &ox, &oy);
+				const double ep = hypot(ox - c.x, oy - c.y);
+				wq = fmax(wq, eq); wp = fmax(wp, ep);
+				if(gx >= 2 && gx <= 14 && gy >= 2 && gy <= 14) { iq = fmax(iq, eq); ip = fmax(ip, ep); }
+			}
+		inQ[n] = iq; inP[n] = ip; wholeQ[n] = wq; wholeP[n] = wp; n++;
+	}
+	std::sort(inQ, inQ + n); std::sort(inP, inP + n); std::sort(wholeQ, wholeQ + n); std::sort(wholeP, wholeP + n);
+	CHECK(inP[n / 2] < 0.7 * inQ[n / 2] && inP[n * 9 / 10] < 0.7 * inQ[n * 9 / 10], "Precise should clearly beat Quick inside: %.1f/%.1f vs %.1f/%.1f",
+		inP[n / 2], inP[n * 9 / 10], inQ[n / 2], inQ[n * 9 / 10]);
+	CHECK(wholeP[n * 9 / 10] < wholeQ[n * 9 / 10], "and out to the edges: %.1f vs %.1f", wholeP[n * 9 / 10], wholeQ[n * 9 / 10]);
+	CHECK(okP >= okQ, "Precise accepts at least as many honest calibrations: %d vs %d", okP, okQ);
+	CHECK(foldRejects <= N / 100, "an honest Precise calibration is rarely called implausible: %d of %d", foldRejects, N);
+	printf("  %d rooms: accepted Quick %d, Precise %d (implausible %d); worst error inside the targets Quick median %.1f / 90%% %.1f, "
+		"Precise %.1f / %.1f; whole picture 90%% Quick %.1f, Precise %.1f\n", N, okQ, okP, foldRejects,
+		inQ[n / 2], inQ[n * 9 / 10], inP[n / 2], inP[n * 9 / 10], wholeQ[n * 9 / 10], wholeP[n * 9 / 10]);
+
+	// d) refused: all at one spot, mirrored, a shot at the wrong target, too few points
+	const Truth T = { 0.8, 0.0, 0.0, 0.8, 300.0, 200.0 };
+	ZapperAimPoint ir[9];
+	for(int i = 0; i < 9; i++) ir[i] = { 512, 384 };
+	CHECK(ZapperAim_Calibrate(ZapperAimMode::PRECISE, ir, precise, pw, ph).status == ZapperAimFitStatus::DEGENERATE, "precise, one spot");
+	for(int i = 0; i < 9; i++) { ir[i] = TruthIr(T, precise[i]); ir[i].x = 1024 - ir[i].x; }
+	CHECK(ZapperAim_Calibrate(ZapperAimMode::PRECISE, ir, precise, pw, ph).status == ZapperAimFitStatus::DEGENERATE, "precise, mirrored");
+	for(int i = 0; i < 9; i++) ir[i] = TruthIr(T, precise[i]);
+	CHECK(ZapperAim_Calibrate(ZapperAimMode::PRECISE, ir, precise, pw, ph).status == ZapperAimFitStatus::OK, "precise, affine setup");
+	ir[4].y += 60; // the right-hand target fired well below it
+	CHECK(ZapperAim_Calibrate(ZapperAimMode::PRECISE, ir, precise, pw, ph).status != ZapperAimFitStatus::OK, "precise, a wild shot");
+	for(int i = 0; i < 9; i++) ir[i] = TruthIr(T, precise[i]);
+	ir[0].x += 40; // the centre check
+	CHECK(ZapperAim_Calibrate(ZapperAimMode::PRECISE, ir, precise, pw, ph).status == ZapperAimFitStatus::CENTER_MISSED, "precise, centre missed");
+	ZapperAimProfile p;
+	CHECK(!ZapperAim_FitCurved(ir, precise, 5, &p), "curved needs six");
+}
+
 // Degenerate sets: every one is refused, none produces a profile
 static void TestDegenerate()
 {
@@ -414,7 +527,7 @@ static void TestDegenerate()
 
 static void TestUsable()
 {
-	ZapperAimProfile p = { true, 1.14, 0.0, -100.0, 0.0, 1.14, -50.0, 0.0, 0.0 };
+	ZapperAimProfile p = { true, 1.14, 0.0, -100.0, 0.0, 1.14, -50.0, 0.0, 0.0, { 0, 0, 0 }, { 0, 0, 0 }, 0 };
 	CHECK(ZapperAim_IsUsable(p), "plain");
 	p.valid = false;
 	CHECK(!ZapperAim_IsUsable(p), "not marked valid");
@@ -423,13 +536,13 @@ static void TestUsable()
 	CHECK(!ZapperAim_IsUsable(z), "zeroed (a fresh settings file)");
 	z.valid = true;
 	CHECK(!ZapperAim_IsUsable(z), "valid flag but zero matrix");
-	ZapperAimProfile inf = { true, INFINITY, 0, 0, 0, 1, 0, 0, 0 };
+	ZapperAimProfile inf = { true, INFINITY, 0, 0, 0, 1, 0, 0, 0, { 0, 0, 0 }, { 0, 0, 0 }, 0 };
 	CHECK(!ZapperAim_IsUsable(inf), "infinite");
-	ZapperAimProfile neg = { true, -1.1, 0, 700, 0, 1.1, 0, 0, 0 };
+	ZapperAimProfile neg = { true, -1.1, 0, 700, 0, 1.1, 0, 0, 0, { 0, 0, 0 }, { 0, 0, 0 }, 0 };
 	CHECK(!ZapperAim_IsUsable(neg), "mirrored");
 	// a mild perspective is fine; one whose horizon falls inside the camera's view (the map folds there) is not,
 	// nor is one that swings wildly across it
-	ZapperAimProfile mild = { true, 1.14, 0.0, -100.0, 0.0, 1.14, -50.0, 1.5e-4, -0.8e-4 };
+	ZapperAimProfile mild = { true, 1.14, 0.0, -100.0, 0.0, 1.14, -50.0, 1.5e-4, -0.8e-4, { 0, 0, 0 }, { 0, 0, 0 }, 0 };
 	CHECK(ZapperAim_IsUsable(mild), "mild perspective");
 	ZapperAimProfile horizon = mild;
 	horizon.px = -1.2e-3; // w = 1 - 1.2e-3 * x reaches 0 at x = 833
@@ -439,6 +552,18 @@ static void TestUsable()
 	CHECK(!ZapperAim_IsUsable(wild), "wild perspective");
 	double x, y;
 	CHECK(!ZapperAim_Apply(horizon, 900, 384, &x, &y), "no aim past the horizon");
+	// a mild curve is fine; one that bends the aim further than the canvas is wide, or folds the map within the
+	// camera's view, is not
+	ZapperAimProfile curved = p;
+	curved.valid = true;
+	curved.kx[0] = 20; curved.ky[2] = -15; curved.kx[1] = 8;
+	CHECK(ZapperAim_IsUsable(curved), "mild curve");
+	ZapperAimProfile bent = curved;
+	bent.kx[0] = 900;
+	CHECK(!ZapperAim_IsUsable(bent), "curve bends too far");
+	ZapperAimProfile folded = curved;
+	folded.kx[0] = -500; // d/du of k u^2 cancels the slope (583 canvas per unit u) before the view's edge
+	CHECK(!ZapperAim_IsUsable(folded), "curve folds the map within the view");
 }
 
 static void TestMedianWindow()
@@ -501,6 +626,7 @@ int main()
 	TestSyntheticTiltNoise();
 	TestPerspectiveExact();
 	TestPointingModel();
+	TestPrecise();
 	TestDegenerate();
 	TestUsable();
 	TestMedianWindow();

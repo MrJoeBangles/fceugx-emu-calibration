@@ -46,6 +46,9 @@ static void TestProfileRoundTrip()
 	p.y0 = -154.94505494505495;
 	p.px = 1.2345678901234567e-04;	// a perspective fit's terms are tiny, so every digit counts
 	p.py = -7.0710678118654757e-05;
+	p.kx[0] = 12.345678901234567; p.kx[1] = -3.3333333333333335; p.kx[2] = 0.1;	// and a Precise fit's curve
+	p.ky[0] = -7.7777777777777777; p.ky[1] = 2.2204460492503131e-16; p.ky[2] = 19.999999999999996;
+	p.shots = 9;
 	CHECK(ZapperAim_IsUsable(p), "test profile is usable");
 
 	memset(&EmuSettings, 0, sizeof(EmuSettings));
@@ -61,6 +64,9 @@ static void TestProfileRoundTrip()
 	CHECK(SameBits(q.xx, p.xx) && SameBits(q.xy, p.xy) && SameBits(q.x0, p.x0), "X row bit-exact: %.17g %.17g %.17g", q.xx, q.xy, q.x0);
 	CHECK(SameBits(q.yx, p.yx) && SameBits(q.yy, p.yy) && SameBits(q.y0, p.y0), "Y row bit-exact: %.17g %.17g %.17g", q.yx, q.yy, q.y0);
 	CHECK(SameBits(q.px, p.px) && SameBits(q.py, p.py), "perspective terms bit-exact: %.17g %.17g", q.px, q.py);
+	for(int k = 0; k < 3; k++)
+		CHECK(SameBits(q.kx[k], p.kx[k]) && SameBits(q.ky[k], p.ky[k]), "curve term %d bit-exact: %.17g %.17g", k, q.kx[k], q.ky[k]);
+	CHECK(q.shots == 9, "targets shot: %d", q.shots);
 	CHECK(EmuSettings.controller == CTRL_ZAPPER && !EmuSettings.crosshair, "the neighbouring settings survive too");
 
 	// Same aim everywhere across the IR camera's range
@@ -87,7 +93,7 @@ static void TestProfileRoundTrip()
 	{
 		size_t line = xml.rfind('\n', at);
 		printf("  settings.xml lines:\n");
-		for(int i = 0; i < 9 && line != std::string::npos; i++)
+		for(int i = 0; i < 16 && line != std::string::npos; i++)
 		{
 			size_t next = xml.find('\n', line + 1);
 			printf("    %s\n", xml.substr(line + 1, next - line - 1).c_str());
@@ -148,10 +154,14 @@ static void TestNoProfile()
 	memset(&EmuSettings, 0, sizeof(EmuSettings));
 	EmuSettings.zapperAim.px = 123.0;	// left over from before: must not survive the load
 	EmuSettings.zapperAim.py = 456.0;
+	EmuSettings.zapperAim.kx[0] = 5.0;
+	EmuSettings.zapperAim.shots = 7;
 	strcpy((char *)savebuffer, affineOnly.c_str());
 	CHECK(decodePrefsData(), "decode affine-only profile");
 	CHECK(EmuSettings.zapperAim.valid && EmuSettings.zapperAim.px == 0.0 && EmuSettings.zapperAim.py == 0.0 &&
 		EmuSettings.zapperAim.y0 == -220.10730452453325, "affine-only profile loads with no perspective");
+	CHECK(EmuSettings.zapperAim.kx[0] == 0.0 && EmuSettings.zapperAim.ky[2] == 0.0 && EmuSettings.zapperAim.shots == 0,
+		"...and no curve, and no count of targets"); 
 
 	// ...and the same file with everything present loads
 	std::string good = "<?xml version=\"1.0\"?>\n<file><section name=\"Controller\"><setting name=\"zapperAimValid\" value=\"1\"/>"

@@ -13,8 +13,8 @@
 #include "zapperaim.h"
 
 // The fit is held to this fraction of the visible picture's longer side (about 19 canvas units, or 9-10 NES
-// pixels, on a 16:9-corrected picture): the centre check and the five shots' agreement. A real remote's turning
-// is not exactly a perspective map, so a careful calibration from a close or off-centre seat can miss the centre
+// pixels, on a 16:9-corrected picture): the centre check and how well all the shots agree. A real remote's turning
+// is not exactly a perspective (or quadratic) map, so a careful calibration from a close or off-centre seat can miss the centre
 // by a few pixels; this still catches a shot fired away from its target.
 #define ZAPPER_AIM_TOLERANCE 0.04
 
@@ -28,6 +28,12 @@
 // w, the perspective divisor, across the camera's view: 1 everywhere for an affine map
 #define ZAPPER_AIM_MIN_W 0.25
 #define ZAPPER_AIM_MAX_W 4.0
+// How far a curved map's curve may bend the aim, anywhere in the camera's view, in canvas units: more than the canvas
+// is wide is no pointer
+#define ZAPPER_AIM_MAX_CURVE 640.0
+// The curve's coordinates: the camera's middle at 0, half its width 1
+#define ZAPPER_AIM_U(x) (((x) - ZAPPER_AIM_IR_WIDTH * 0.5) / (ZAPPER_AIM_IR_WIDTH * 0.5))
+#define ZAPPER_AIM_V(y) (((y) - ZAPPER_AIM_IR_HEIGHT * 0.5) / (ZAPPER_AIM_IR_WIDTH * 0.5))
 
 void ZapperAim_TargetPositions(double x, double y, double w, double h, ZapperAimPoint out[ZAPPER_AIM_SHOTS])
 {
@@ -41,6 +47,28 @@ void ZapperAim_TargetPositions(double x, double y, double w, double h, ZapperAim
 	out[ZAPPER_AIM_UPPER_RIGHT] = { right, top };
 	out[ZAPPER_AIM_LOWER_LEFT] = { left, bottom };
 	out[ZAPPER_AIM_LOWER_RIGHT] = { right, bottom };
+}
+
+int ZapperAim_TargetLayout(ZapperAimMode mode, double x, double y, double w, double h, ZapperAimPoint out[ZAPPER_AIM_MAX_SHOTS])
+{
+	if(mode == ZapperAimMode::QUICK)
+	{
+		ZapperAim_TargetPositions(x, y, w, h, out);
+		return ZAPPER_AIM_SHOTS;
+	}
+
+	const double left = x + w * ZAPPER_AIM_CORNER_INSET, middle = x + w * 0.5, right = x + w * (1.0 - ZAPPER_AIM_CORNER_INSET);
+	const double top = y + h * ZAPPER_AIM_CORNER_INSET, centre = y + h * 0.5, bottom = y + h * (1.0 - ZAPPER_AIM_CORNER_INSET);
+	out[0] = { middle, centre };
+	out[1] = { left, top };
+	out[2] = { middle, top };
+	out[3] = { right, top };
+	out[4] = { right, centre };
+	out[5] = { right, bottom };
+	out[6] = { middle, bottom };
+	out[7] = { left, bottom };
+	out[8] = { left, centre };
+	return ZAPPER_AIM_PRECISE_SHOTS;
 }
 
 bool ZapperAim_FitAffine(const ZapperAimPoint * ir, const ZapperAimPoint * canvas, int count, ZapperAimProfile * out)
@@ -82,6 +110,7 @@ bool ZapperAim_FitAffine(const ZapperAimPoint * ir, const ZapperAimPoint * canva
 		return false;
 
 	ZapperAimProfile p;
+	memset(&p, 0, sizeof(p));
 	p.xx = ( svv * sux - suv * svx) / det;
 	p.xy = (-suv * sux + suu * svx) / det;
 	p.yx = ( svv * suy - suv * svy) / det;
@@ -303,6 +332,7 @@ bool ZapperAim_FitPerspective(const ZapperAimPoint * ir, const ZapperAimPoint * 
 		return false;
 
 	ZapperAimProfile p;
+	memset(&p, 0, sizeof(p));
 	p.xx = H[0][0] / H[2][2]; p.xy = H[0][1] / H[2][2]; p.x0 = H[0][2] / H[2][2];
 	p.yx = H[1][0] / H[2][2]; p.yy = H[1][1] / H[2][2]; p.y0 = H[1][2] / H[2][2];
 	p.px = H[2][0] / H[2][2]; p.py = H[2][1] / H[2][2];
@@ -315,13 +345,72 @@ bool ZapperAim_FitPerspective(const ZapperAimPoint * ir, const ZapperAimPoint * 
 	return true;
 }
 
+bool ZapperAim_FitCurved(const ZapperAimPoint * ir, const ZapperAimPoint * canvas, int count, ZapperAimProfile * out)
+{
+	if(!ir || !canvas || !out || count < 6 || count > 64)
+		return false;
+
+	// canvas = a0 + a1 u + a2 v + a3 u^2 + a4 u v + a5 v^2, each axis, by least squares (normal equations; u and v are
+	// within about +-1, so they stay well conditioned)
+	double ata[36] = { 0 }, atx[6] = { 0 }, aty[6] = { 0 };
+	for(int i = 0; i < count; i++)
+	{
+		if(!isfinite(ir[i].x) || !isfinite(ir[i].y) || !isfinite(canvas[i].x) || !isfinite(canvas[i].y))
+			return false;
+		const double u = ZAPPER_AIM_U(ir[i].x), v = ZAPPER_AIM_V(ir[i].y);
+		const double f[6] = { 1, u, v, u * u, u * v, v * v };
+		for(int r = 0; r < 6; r++)
+		{
+			atx[r] += f[r] * canvas[i].x;
+			aty[r] += f[r] * canvas[i].y;
+			for(int c = 0; c < 6; c++)
+				ata[r * 6 + c] += f[r] * f[c];
+		}
+	}
+	double ata2[36];
+	memcpy(ata2, ata, sizeof(ata));
+	if(!SolveLinear(ata, atx, 6) || !SolveLinear(ata2, aty, 6))
+		return false; // the shots don't pin a curve down
+
+	// The linear part in IR units: a1 u + a2 v = a1 (x / 512 - 1) + a2 (y / 512 - 0.75)
+	const double s = 1.0 / (ZAPPER_AIM_IR_WIDTH * 0.5);
+	const double ox = ZAPPER_AIM_IR_WIDTH * 0.5 * s, oy = ZAPPER_AIM_IR_HEIGHT * 0.5 * s;
+	ZapperAimProfile p;
+	memset(&p, 0, sizeof(p));
+	p.xx = atx[1] * s; p.xy = atx[2] * s; p.x0 = atx[0] - atx[1] * ox - atx[2] * oy;
+	p.yx = aty[1] * s; p.yy = aty[2] * s; p.y0 = aty[0] - aty[1] * ox - aty[2] * oy;
+	for(int k = 0; k < 3; k++)
+	{
+		p.kx[k] = atx[3 + k];
+		p.ky[k] = aty[3 + k];
+	}
+	p.valid = true;
+	*out = p;
+	return true;
+}
+
+// What the curve adds at an IR position
+static void Curve(const ZapperAimProfile & p, double irX, double irY, double * dx, double * dy)
+{
+	const double u = ZAPPER_AIM_U(irX), v = ZAPPER_AIM_V(irY);
+	*dx = p.kx[0] * u * u + p.kx[1] * u * v + p.kx[2] * v * v;
+	*dy = p.ky[0] * u * u + p.ky[1] * u * v + p.ky[2] * v * v;
+}
+
+static bool HasCurve(const ZapperAimProfile & p)
+{
+	return p.kx[0] != 0 || p.kx[1] != 0 || p.kx[2] != 0 || p.ky[0] != 0 || p.ky[1] != 0 || p.ky[2] != 0;
+}
+
 bool ZapperAim_Apply(const ZapperAimProfile & p, double irX, double irY, double * canvasX, double * canvasY)
 {
 	const double w = p.px * irX + p.py * irY + 1.0;
 	if(!(w > 1e-3))
 		return false; // behind the map's horizon
-	const double x = (p.xx * irX + p.xy * irY + p.x0) / w;
-	const double y = (p.yx * irX + p.yy * irY + p.y0) / w;
+	double cx, cy;
+	Curve(p, irX, irY, &cx, &cy);
+	const double x = (p.xx * irX + p.xy * irY + p.x0) / w + cx;
+	const double y = (p.yx * irX + p.yy * irY + p.y0) / w + cy;
 	if(!isfinite(x) || !isfinite(y))
 		return false;
 	*canvasX = x;
@@ -339,11 +428,22 @@ static bool LocalLinear(const ZapperAimProfile & p, double x, double y, ZapperAi
 	double X, Y;
 	if(!(w > 1e-3) || !ZapperAim_Apply(p, x, y, &X, &Y))
 		return false;
+	// (X and Y without the curve, for the perspective part's derivative)
+	double cx, cy;
+	Curve(p, x, y, &cx, &cy);
+	X -= cx;
+	Y -= cy;
 	memset(out, 0, sizeof(*out));
 	out->xx = (p.xx - X * p.px) / w;
 	out->xy = (p.xy - X * p.py) / w;
 	out->yx = (p.yx - Y * p.px) / w;
 	out->yy = (p.yy - Y * p.py) / w;
+	// ...and the curve's: d/dx of k0 u^2 + k1 u v + k2 v^2, with du/dx = dv/dy = 1/512
+	const double u = ZAPPER_AIM_U(x), v = ZAPPER_AIM_V(y), s = 1.0 / (ZAPPER_AIM_IR_WIDTH * 0.5);
+	out->xx += (2 * p.kx[0] * u + p.kx[1] * v) * s;
+	out->xy += (p.kx[1] * u + 2 * p.kx[2] * v) * s;
+	out->yx += (2 * p.ky[0] * u + p.ky[1] * v) * s;
+	out->yy += (p.ky[1] * u + 2 * p.ky[2] * v) * s;
 	out->valid = true;
 	return true;
 }
@@ -380,10 +480,33 @@ static bool PlausibleAt(const ZapperAimProfile & p, double x, double y)
 
 static bool IsPlausibleMap(const ZapperAimProfile & p)
 {
-	const double c[8] = { p.xx, p.xy, p.x0, p.yx, p.yy, p.y0, p.px, p.py };
+	const double c[14] = { p.xx, p.xy, p.x0, p.yx, p.yy, p.y0, p.px, p.py, p.kx[0], p.kx[1], p.kx[2], p.ky[0], p.ky[1], p.ky[2] };
 	for(double v : c)
 		if(!isfinite(v))
 			return false;
+
+	// A curve bends the aim only so far anywhere in the camera's view (its largest bend is at the view's corners),
+	// and nowhere in the view does it fold the map over: the right way round all across it
+	if(HasCurve(p))
+	{
+		for(double x = 0; x <= ZAPPER_AIM_IR_WIDTH; x += ZAPPER_AIM_IR_WIDTH)
+			for(double y = 0; y <= ZAPPER_AIM_IR_HEIGHT; y += ZAPPER_AIM_IR_HEIGHT)
+			{
+				double dx, dy;
+				Curve(p, x, y, &dx, &dy);
+				if(!(fabs(dx) <= ZAPPER_AIM_MAX_CURVE) || !(fabs(dy) <= ZAPPER_AIM_MAX_CURVE))
+					return false;
+			}
+		for(int gy = 0; gy <= 6; gy++)
+			for(int gx = 0; gx <= 8; gx++)
+			{
+				ZapperAimProfile j;
+				if(!LocalLinear(p, ZAPPER_AIM_IR_WIDTH * gx / 8.0, ZAPPER_AIM_IR_HEIGHT * gy / 6.0, &j))
+					return false;
+				if(!(j.xx > 0) || !(j.yy > 0) || !(j.xx * j.yy - j.xy * j.yx > 0))
+					return false;
+			}
+	}
 
 	// Across the camera's whole view the map stays in one piece: w (linear, so its extremes are at the corners) keeps
 	// well away from zero and doesn't swing wildly - pointing from a couch is only a mild perspective
@@ -427,23 +550,29 @@ static bool PlausibleFit(const ZapperAimProfile & p, const ZapperAimPoint * ir, 
 	return true;
 }
 
-ZapperAimFitResult ZapperAim_Calibrate(const ZapperAimPoint ir[ZAPPER_AIM_SHOTS], const ZapperAimPoint targets[ZAPPER_AIM_SHOTS],
+ZapperAimFitResult ZapperAim_Calibrate(ZapperAimMode mode, const ZapperAimPoint * ir, const ZapperAimPoint * targets,
 	double pictureW, double pictureH)
 {
 	ZapperAimFitResult r;
 	memset(&r, 0, sizeof(r));
 	r.status = ZapperAimFitStatus::DEGENERATE;
 	r.tolerance = ZAPPER_AIM_TOLERANCE * std::max(pictureW, pictureH);
+	const bool precise = mode == ZapperAimMode::PRECISE;
+	const int count = precise ? ZAPPER_AIM_PRECISE_SHOTS : ZAPPER_AIM_SHOTS;
+	if(!ir || !targets)
+		return r;
 
-	// 1. The four corners alone, which a perspective map passes through exactly
-	ZapperAimProfile corners;
-	if(!ZapperAim_FitPerspective(&ir[ZAPPER_AIM_UPPER_LEFT], &targets[ZAPPER_AIM_UPPER_LEFT], 4, &corners) ||
-		!PlausibleFit(corners, ir, ZAPPER_AIM_SHOTS))
+	// 1. Every shot but the centre: Quick's four corners, which a perspective map passes through exactly, or Precise's
+	//    eight edge shots, which a curved map fits by least squares
+	ZapperAimProfile edges;
+	const bool fitted = precise ? ZapperAim_FitCurved(&ir[1], &targets[1], count - 1, &edges)
+		: ZapperAim_FitPerspective(&ir[1], &targets[1], count - 1, &edges);
+	if(!fitted || !PlausibleFit(edges, ir, count))
 		return r;
 
 	// 2. The centre shot, which played no part in that fit, is the check
 	double cx, cy;
-	if(!ZapperAim_Apply(corners, ir[ZAPPER_AIM_CENTER].x, ir[ZAPPER_AIM_CENTER].y, &cx, &cy))
+	if(!ZapperAim_Apply(edges, ir[ZAPPER_AIM_CENTER].x, ir[ZAPPER_AIM_CENTER].y, &cx, &cy))
 		return r;
 	r.centerErrX = cx - targets[ZAPPER_AIM_CENTER].x;
 	r.centerErrY = cy - targets[ZAPPER_AIM_CENTER].y;
@@ -456,18 +585,19 @@ ZapperAimFitResult ZapperAim_Calibrate(const ZapperAimPoint ir[ZAPPER_AIM_SHOTS]
 
 	// 3. It passed, so it joins the final fit
 	ZapperAimProfile all;
-	if(!ZapperAim_FitPerspective(ir, targets, ZAPPER_AIM_SHOTS, &all) || !PlausibleFit(all, ir, ZAPPER_AIM_SHOTS))
+	const bool fittedAll = precise ? ZapperAim_FitCurved(ir, targets, count, &all) : ZapperAim_FitPerspective(ir, targets, count, &all);
+	if(!fittedAll || !PlausibleFit(all, ir, count))
 		return r; // DEGENERATE
 
 	double ss = 0;
-	for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
+	for(int i = 0; i < count; i++)
 	{
 		double x, y;
 		if(!ZapperAim_Apply(all, ir[i].x, ir[i].y, &x, &y))
 			return r;
 		ss += (x - targets[i].x) * (x - targets[i].x) + (y - targets[i].y) * (y - targets[i].y);
 	}
-	r.rms = sqrt(ss / (double)ZAPPER_AIM_SHOTS);
+	r.rms = sqrt(ss / count);
 	if(!(r.rms <= r.tolerance))
 	{
 		r.status = ZapperAimFitStatus::INCONSISTENT;
@@ -481,6 +611,7 @@ ZapperAimFitResult ZapperAim_Calibrate(const ZapperAimPoint ir[ZAPPER_AIM_SHOTS]
 	r.scaleX = sqrt(j.xx * j.xx + j.yx * j.yx);
 	r.scaleY = sqrt(j.xy * j.xy + j.yy * j.yy);
 	r.profile = all;
+	r.profile.shots = count;
 	r.status = ZapperAimFitStatus::OK;
 	return r;
 }

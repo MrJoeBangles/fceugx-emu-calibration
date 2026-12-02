@@ -267,6 +267,14 @@ preparePrefsData ()
 	createXMLSetting("zapperAimY0", "Zapper Aim Y Offset", DtoStrExact(aim.y0));
 	createXMLSetting("zapperAimPX", "Zapper Aim Perspective from IR X", DtoStrExact(aim.px));
 	createXMLSetting("zapperAimPY", "Zapper Aim Perspective from IR Y", DtoStrExact(aim.py));
+	// the curve (Precise): + K0 u^2 + K1 u v + K2 v^2, u = (IR x - 512) / 512, v = (IR y - 384) / 512
+	static const char * const curveKeys[2][3] = { { "zapperAimKX0", "zapperAimKX1", "zapperAimKX2" }, { "zapperAimKY0", "zapperAimKY1", "zapperAimKY2" } };
+	for(int k = 0; k < 3; k++)
+	{
+		createXMLSetting(curveKeys[0][k], "Zapper Aim X Curve", DtoStrExact(aim.kx[k]));
+		createXMLSetting(curveKeys[1][k], "Zapper Aim Y Curve", DtoStrExact(aim.ky[k]));
+	}
+	createXMLSetting("zapperAimShots", "Zapper Calibration Targets", toStr(aim.shots));
 
 	createXMLControllers();
 
@@ -368,6 +376,17 @@ static void loadXMLZapperAim()
 		aim.px = 0.0;
 	if(!loadXMLSetting(&aim.py, "zapperAimPY"))
 		aim.py = 0.0;
+	// the curve: absent from a Quick (or older) profile, which has none
+	static const char * const curveKeys[2][3] = { { "zapperAimKX0", "zapperAimKX1", "zapperAimKX2" }, { "zapperAimKY0", "zapperAimKY1", "zapperAimKY2" } };
+	for(int k = 0; k < 3; k++)
+	{
+		if(!loadXMLSetting(&aim.kx[k], curveKeys[0][k]))
+			aim.kx[k] = 0.0;
+		if(!loadXMLSetting(&aim.ky[k], curveKeys[1][k]))
+			aim.ky[k] = 0.0;
+	}
+	aim.shots = 0;
+	loadXMLSetting(&aim.shots, "zapperAimShots");
 	const bool markedInUse = aim.valid;
 	aim.valid = all && ZapperAim_IsUsable(aim); // anything missing or implausible: stock aiming
 	zapperAimRejected = markedInUse && !aim.valid;

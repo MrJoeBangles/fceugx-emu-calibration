@@ -103,6 +103,7 @@ class CalibrationView : public GuiElement
 		}
 
 		Phase phase = Phase::INTRO;
+		int count = ZAPPER_AIM_SHOTS;	// targets in the layout being shot
 		int current = 0;			// the target being shot at
 		bool markerShown = false;	// where the centre shot landed (by the corners' fit), when the check failed
 		float markerX = 0, markerY = 0;
@@ -133,7 +134,7 @@ class CalibrationView : public GuiElement
 					r->drawRectangle(pic.x + pic.w * i / 8.0f - 1.0f, pic.y, 2.0f, pic.h, grid);
 					r->drawRectangle(pic.x, pic.y + pic.h * i / 8.0f - 1.0f, pic.w, 2.0f, grid);
 				}
-				for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
+				for(int i = 0; i < count; i++)
 					drawTarget(r, targets[i], 70);
 			}
 			else if(phase == Phase::CAPTURE)
@@ -275,8 +276,10 @@ bool ZapperCalibrationScreen()
 		return true;
 	}
 
-	ZapperAimPoint targets[ZAPPER_AIM_SHOTS];
-	ZapperAim_TargetPositions(pic.x, pic.y, pic.w, pic.h, targets);
+	// Quick's five targets or Precise's nine; both have the centre first and the same corners
+	ZapperAimMode mode = ZapperAimMode::QUICK;
+	ZapperAimPoint targets[ZAPPER_AIM_MAX_SHOTS];
+	int shotCount = ZapperAim_TargetLayout(mode, pic.x, pic.y, pic.w, pic.h, targets);
 	const float centerX = (float)targets[ZAPPER_AIM_CENTER].x;
 	const float centerY = (float)targets[ZAPPER_AIM_CENTER].y;
 	const float upperY = (float)targets[ZAPPER_AIM_UPPER_LEFT].y;
@@ -308,13 +311,14 @@ bool ZapperCalibrationScreen()
 	};
 	setWrapWidth(pic.w - 48.0f);
 
-	MenuButton startBtn(MenuButtonShape::SHORT, "Start", ALIGN_H::CENTRE, ALIGN_V::TOP, 0, 0);
+	MenuButton quickBtn(MenuButtonShape::LONG, "Quick: 5 targets", ALIGN_H::CENTRE, ALIGN_V::TOP, 0, 0);
+	MenuButton preciseBtn(MenuButtonShape::LONG, "Precise: 9 targets", ALIGN_H::CENTRE, ALIGN_V::TOP, 0, 0);
 	MenuButton resetAimBtn(MenuButtonShape::SHORT, "Reset Aim", ALIGN_H::CENTRE, ALIGN_V::TOP, 0, 0);
 	MenuButton closeBtn(MenuButtonShape::SHORT, "Close", ALIGN_H::CENTRE, ALIGN_V::TOP, 0, 0);
 	MenuButton saveBtn(MenuButtonShape::SHORT, "Save", ALIGN_H::CENTRE, ALIGN_V::TOP, 0, 0);
 	MenuButton retryBtn(MenuButtonShape::SHORT, "Retry", ALIGN_H::CENTRE, ALIGN_V::TOP, 0, 0);
 	MenuButton cancelBtn(MenuButtonShape::SHORT, "Cancel", ALIGN_H::CENTRE, ALIGN_V::TOP, 0, 0);
-	GuiButton * allButtons[] = { &startBtn, &resetAimBtn, &closeBtn, &saveBtn, &retryBtn, &cancelBtn };
+	GuiButton * allButtons[] = { &quickBtn, &preciseBtn, &resetAimBtn, &closeBtn, &saveBtn, &retryBtn, &cancelBtn };
 
 	GuiWindow w(screenW, screenH);
 	w.append(&view);
@@ -323,29 +327,37 @@ bool ZapperCalibrationScreen()
 
 	// The buttons of the phase on screen, in a row; its rect is where the menu pointer shows during the preview
 	float rowX = 0, rowY = 0, rowW = 0, rowH = 0;
-	auto placeRow = [&](std::initializer_list<GuiButton *> row, float rowCenterY, GuiButton * selected)
+	// (another row under the first: addRow)
+	auto placeRow = [&](std::initializer_list<GuiButton *> row, float rowCenterY, GuiButton * selected, bool addRow = false)
 	{
-		for(GuiButton * b : allButtons)
+		if(!addRow)
 		{
-			w.remove(b);
-			b->resetState();
+			for(GuiButton * b : allButtons)
+			{
+				w.remove(b);
+				b->resetState();
+			}
 		}
 		w.append(&sight); // stays on top of the buttons (appended again below if there are any)
 		rowX = rowY = rowW = rowH = 0;
 		if(row.size() == 0)
 			return;
-		const float bw = MENU_BTN_SHORT_W, gap = 16.0f;
-		rowW = row.size() * bw + (row.size() - 1) * gap;
-		rowH = MENU_BTN_SHORT_H;
-		rowX = centerX - rowW * 0.5f;
-		rowY = rowCenterY - rowH * 0.5f;
-		int i = 0;
+		const float gap = 16.0f;
+		rowW = (row.size() - 1) * gap;
+		rowH = 0;
 		for(GuiButton * b : row)
 		{
-			const float left = rowX + i * (bw + gap);
-			b->setPosition((int)lroundf(left + bw * 0.5f - screenW * 0.5f), (int)lroundf(rowY));
+			rowW += b->getWidth();
+			rowH = std::max(rowH, (float)b->getHeight());
+		}
+		rowX = centerX - rowW * 0.5f;
+		rowY = rowCenterY - rowH * 0.5f;
+		float left = rowX;
+		for(GuiButton * b : row)
+		{
+			b->setPosition((int)lroundf(left + b->getWidth() * 0.5f - screenW * 0.5f), (int)lroundf(rowY));
 			w.append(b);
-			i++;
+			left += b->getWidth() + gap;
 		}
 		w.append(&sight); // stays on top of the buttons
 		if(selected)
@@ -377,7 +389,7 @@ bool ZapperCalibrationScreen()
 	};
 
 	Phase phase = Phase::INTRO;
-	ZapperAimPoint shots[ZAPPER_AIM_SHOTS];
+	ZapperAimPoint shots[ZAPPER_AIM_MAX_SHOTS];
 	ZapperAimSampleWindow windows[4];
 	bool armed[4] = { false, false, false, false };
 	int lockChan = -1;
@@ -392,7 +404,14 @@ bool ZapperCalibrationScreen()
 	{
 		status.setColor(Rgb(170, 220, 170));
 		if(ZapperAimActive())
-			status.setText("In use now: your saved calibration.");
+		{
+			if(EmuSettings.zapperAim.shots == ZAPPER_AIM_PRECISE_SHOTS)
+				status.setText("In use now: your saved Precise calibration.");
+			else if(EmuSettings.zapperAim.shots == ZAPPER_AIM_SHOTS)
+				status.setText("In use now: your saved Quick calibration.");
+			else
+				status.setText("In use now: your saved calibration.");
+		}
 		else if(ZapperAimSavedButUnusable())
 		{
 			status.setColor(Rgb(255, 140, 120));
@@ -431,15 +450,23 @@ bool ZapperCalibrationScreen()
 				title.setText("Zapper Calibration");
 				body.setText("Carefully shoot at the targets using the sights.");
 				showIntroStatus();
-				hint.setText("Hold the Wii Remote the way you play. Five targets come up one at a time: pull the trigger on each one. HOME cancels.");
+				hint.setText("Hold the Wii Remote the way you play and pull the trigger at each target. Precise takes nine shots and aims best at the edges. HOME cancels.");
 				{
-					// the buttons go below the text, however many lines it took
-					const float textEnd = placeText(centerY - 150.0f);
-					const float rowCenter = std::max(centerY + 110.0f, textEnd + 8.0f + MENU_BTN_SHORT_H * 0.5f);
+					// Two rows of buttons along the bottom of the picture - the two kinds of calibration, then Reset Aim
+					// and Close - and the text above them, however many lines it takes. The kind already saved is the
+					// one selected.
+					const float row2 = pic.y + pic.h - 12.0f - MENU_BTN_SHORT_H * 0.5f;
+					const float row1 = row2 - (MENU_BTN_SHORT_H * 0.5f + 12.0f + MENU_BTN_LONG_H * 0.5f);
+					const float block = placeText(0.0f);
+					placeText(std::max(pic.y + 8.0f, row1 - MENU_BTN_LONG_H * 0.5f - 12.0f - block));
+					placeRow({ &quickBtn, &preciseBtn }, row1, nullptr);
 					if(ZapperAimActive())
-						placeRow({ &startBtn, &resetAimBtn, &closeBtn }, rowCenter, &startBtn);
+						placeRow({ &resetAimBtn, &closeBtn }, row2, nullptr, true);
 					else
-						placeRow({ &startBtn, &closeBtn }, rowCenter, &startBtn);
+						placeRow({ &closeBtn }, row2, nullptr, true);
+					MenuMainWindow().changeFocus(&w);
+					w.resetState();
+					(ZapperAimActive() && EmuSettings.zapperAim.shots == ZAPPER_AIM_PRECISE_SHOTS ? preciseBtn : quickBtn).setState(STATE::SELECTED);
 				}
 				break;
 
@@ -492,7 +519,7 @@ bool ZapperCalibrationScreen()
 	// The capture text sits on the other side of the centre from the target being shot at
 	auto placeCaptureText = [&]()
 	{
-		body.setFormat("Target %d of %d  -  HOME cancels", current + 1, ZAPPER_AIM_SHOTS);
+		body.setFormat("Target %d of %d  -  HOME cancels", current + 1, shotCount);
 		const ZapperAimPoint & t = targets[current];
 		const float gap = kTargetSize * 0.5f + 12.0f;
 		if(current == ZAPPER_AIM_CENTER || t.y < centerY)
@@ -513,7 +540,7 @@ bool ZapperCalibrationScreen()
 
 	auto finishCapture = [&]()
 	{
-		fit = ZapperAim_Calibrate(shots, targets, pic.w, pic.h);
+		fit = ZapperAim_Calibrate(mode, shots, targets, pic.w, pic.h);
 		if(fit.status == ZapperAimFitStatus::OK)
 		{
 			enterPhase(Phase::PREVIEW);
@@ -528,7 +555,7 @@ bool ZapperCalibrationScreen()
 		switch(fit.status)
 		{
 			case ZapperAimFitStatus::CENTER_MISSED:
-				body.setText("The center shot is the check on the four corners, and it landed too far from its target (marked).");
+				body.setText("The center shot is the check on the others, and it landed too far from its target (marked).");
 				status.setFormat("Center check: %.1f pixels off. Try again, firing only when the sights are on the target.",
 					nesPixels(fit.centerErrX, fit.centerErrY));
 				view.markerShown = true;
@@ -536,7 +563,7 @@ bool ZapperCalibrationScreen()
 				view.markerY = (float)(targets[ZAPPER_AIM_CENTER].y + fit.centerErrY);
 				break;
 			case ZapperAimFitStatus::INCONSISTENT:
-				body.setText("The five shots don't agree with each other, so no single correction fits them.");
+				body.setText("The shots don't agree with each other, so no single correction fits them.");
 				status.setText("Try again, firing only when the sights are on the target.");
 				break;
 			default:
@@ -582,8 +609,11 @@ bool ZapperCalibrationScreen()
 			case Phase::INTRO:
 				if(home || closeBtn.getState() == STATE::CLICKED)
 					return true;
-				if(startBtn.getState() == STATE::CLICKED)
+				if(quickBtn.getState() == STATE::CLICKED || preciseBtn.getState() == STATE::CLICKED)
 				{
+					mode = preciseBtn.getState() == STATE::CLICKED ? ZapperAimMode::PRECISE : ZapperAimMode::QUICK;
+					shotCount = ZapperAim_TargetLayout(mode, pic.x, pic.y, pic.w, pic.h, targets);
+					view.count = shotCount;
 					enterPhase(Phase::CAPTURE);
 					placeCaptureText();
 				}
@@ -652,13 +682,13 @@ bool ZapperCalibrationScreen()
 					shotMessage = false;
 					status.setText(nullptr);
 					current++;
-					if(current >= ZAPPER_AIM_SHOTS)
+					if(current >= shotCount)
 						break;
 					view.current = current;
 					placeCaptureText();
 				}
 
-				if(current >= ZAPPER_AIM_SHOTS)
+				if(current >= shotCount)
 				{
 					finishCapture();
 					break;
