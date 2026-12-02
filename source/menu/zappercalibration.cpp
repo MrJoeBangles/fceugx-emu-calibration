@@ -38,7 +38,7 @@
 
 namespace {
 
-enum class Phase { INTRO, CAPTURE, PREVIEW, FAILED };
+enum class Phase { INTRO, CAPTURE, PREVIEW, FAILED, SAVED };
 
 // The target art is drawn this big (canvas pixels); its centre is the exact centre of the image
 const float kTargetSize = 48.0f;
@@ -391,8 +391,27 @@ bool ZapperCalibrationScreen()
 	auto showIntroStatus = [&]()
 	{
 		status.setColor(Rgb(170, 220, 170));
-		status.setText(ZapperAimActive() ? "In use now: your saved calibration." : "In use now: the stock aim (not calibrated).");
+		if(ZapperAimActive())
+			status.setText("In use now: your saved calibration.");
+		else if(ZapperAimSavedButUnusable())
+		{
+			status.setColor(Rgb(255, 140, 120));
+			status.setText("Your saved calibration was damaged, so the stock aim is in use. Please calibrate again.");
+		}
+		else
+			status.setText("In use now: the stock aim (not calibrated).");
 	};
+
+	// Settings are written now, on this thread, and the result said: a calibration is never lost without a word
+	auto saveFailed = [&](const char * what)
+	{
+		char msg[640];
+		const char * path = PrefsFilePath();
+		snprintf(msg, sizeof(msg), Tr("The %s couldn't be written to %s. It stays in use until FCE Ultra GX closes, which tries to save it again."),
+			Tr(what), path[0] ? path : Tr("the SD card or USB drive"));
+		ErrorPrompt(msg);
+	};
+	int savedFrames = 0;
 
 	auto enterPhase = [&](Phase p)
 	{
@@ -413,11 +432,15 @@ bool ZapperCalibrationScreen()
 				body.setText("Carefully shoot at the targets using the sights.");
 				showIntroStatus();
 				hint.setText("Hold the Wii Remote the way you play. Five targets come up one at a time: pull the trigger on each one. HOME cancels.");
-				placeText(centerY - 150.0f);
-				if(ZapperAimActive())
-					placeRow({ &startBtn, &resetAimBtn, &closeBtn }, centerY + 110.0f, &startBtn);
-				else
-					placeRow({ &startBtn, &closeBtn }, centerY + 110.0f, &startBtn);
+				{
+					// the buttons go below the text, however many lines it took
+					const float textEnd = placeText(centerY - 150.0f);
+					const float rowCenter = std::max(centerY + 110.0f, textEnd + 8.0f + MENU_BTN_SHORT_H * 0.5f);
+					if(ZapperAimActive())
+						placeRow({ &startBtn, &resetAimBtn, &closeBtn }, rowCenter, &startBtn);
+					else
+						placeRow({ &startBtn, &closeBtn }, rowCenter, &startBtn);
+				}
 				break;
 
 			case Phase::CAPTURE:
@@ -450,6 +473,17 @@ bool ZapperCalibrationScreen()
 				setWrapWidth(pic.w - 48.0f);
 				title.setText("That calibration can't be used");
 				placeRow({ &retryBtn, &cancelBtn }, centerY + 110.0f, &retryBtn);
+				break;
+
+			case Phase::SAVED:
+				setWrapWidth(pic.w - 48.0f);
+				title.setText("Calibration saved");
+				body.setText("It is in use now, and loads every time FCE Ultra GX starts.");
+				status.setColor(Rgb(170, 220, 170));
+				status.setFormat("Saved in %s", PrefsFilePath());
+				placeText(centerY - 120.0f);
+				placeRow({ &closeBtn }, centerY + 110.0f, &closeBtn);
+				savedFrames = 0;
 				break;
 		}
 		view.current = current;
@@ -560,7 +594,8 @@ bool ZapperCalibrationScreen()
 					if(reset)
 					{
 						EmuSettings.zapperAim.valid = false;
-						SavePrefs();
+						if(!SavePrefsAndWait())
+							saveFailed("stock aim");
 					}
 					enterPhase(Phase::INTRO);
 				}
@@ -647,8 +682,13 @@ bool ZapperCalibrationScreen()
 				{
 					EmuSettings.zapperAim = fit.profile;
 					EmuSettings.zapperAim.valid = true;
-					SavePrefs();
-					return true;
+					if(!SavePrefsAndWait())
+					{
+						saveFailed("calibration");
+						return true;
+					}
+					enterPhase(Phase::SAVED);
+					break;
 				}
 				if(retryBtn.getState() == STATE::CLICKED)
 				{
@@ -685,6 +725,12 @@ bool ZapperCalibrationScreen()
 					enterPhase(Phase::CAPTURE);
 					placeCaptureText();
 				}
+				break;
+
+			case Phase::SAVED:
+				// back to the menu after a few seconds, or at once with Close / HOME
+				if(home || closeBtn.getState() == STATE::CLICKED || ++savedFrames > 180)
+					return true;
 				break;
 		}
 	}

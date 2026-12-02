@@ -115,6 +115,7 @@ static void TestNoProfile()
 	strcpy((char *)savebuffer, old);
 	CHECK(decodePrefsData(), "decode old file");
 	CHECK(!EmuSettings.zapperAim.valid, "old file -> stock aiming");
+	CHECK(!ZapperAimSavedButUnusable(), "no calibration saved is not a damaged one");
 
 	// Marked valid but with a coefficient missing or damaged: stock aiming, never a half-loaded profile
 	const char * damaged[] = {
@@ -135,6 +136,7 @@ static void TestNoProfile()
 		strcpy((char *)savebuffer, f.c_str());
 		CHECK(decodePrefsData(), "decode damaged");
 		CHECK(!EmuSettings.zapperAim.valid, "damaged profile -> stock aiming: %s", d);
+		CHECK(ZapperAimSavedButUnusable(), "and the calibration screen is told why: %s", d);
 	}
 
 	// A profile saved before the perspective terms existed (affine: no zapperAimPX/PY) loads as it was
@@ -159,6 +161,7 @@ static void TestNoProfile()
 	memset(&EmuSettings, 0, sizeof(EmuSettings));
 	strcpy((char *)savebuffer, good.c_str());
 	CHECK(decodePrefsData() && EmuSettings.zapperAim.valid && EmuSettings.zapperAim.y0 == 5.0, "complete profile loads");
+	CHECK(!ZapperAimSavedButUnusable(), "a good profile is not reported damaged");
 
 	// Reset Aim (valid cleared) is written as not valid and reads back as stock
 	EmuSettings.zapperAim.valid = false;

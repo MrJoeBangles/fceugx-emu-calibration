@@ -344,6 +344,13 @@ static bool loadXMLSetting(double * var, const char * name)
 	return true;
 }
 
+static bool zapperAimRejected = false;
+
+bool ZapperAimSavedButUnusable()
+{
+	return zapperAimRejected && !EmuSettings.zapperAim.valid;
+}
+
 static void loadXMLZapperAim()
 {
 	ZapperAimProfile aim;
@@ -361,7 +368,9 @@ static void loadXMLZapperAim()
 		aim.px = 0.0;
 	if(!loadXMLSetting(&aim.py, "zapperAimPY"))
 		aim.py = 0.0;
+	const bool markedInUse = aim.valid;
 	aim.valid = all && ZapperAim_IsUsable(aim); // anything missing or implausible: stock aiming
+	zapperAimRejected = markedInUse && !aim.valid;
 	EmuSettings.zapperAim = aim;
 }
 
@@ -752,6 +761,12 @@ static int GetPrefsSubfolderCandidates(int device, const char * outFolders[2])
  * Save Preferences
  ***************************************************************************/
 static char prefpath[MAXPATHLEN] = { 0 };
+static char prefFilePath[MAXPATHLEN] = { 0 };
+
+const char * PrefsFilePath()
+{
+	return prefFilePath;
+}
 static uint32_t prefsHash = 0;
 static bool prefsHashKnown = false;
 
@@ -845,6 +860,7 @@ static bool SavePrefsNow()
 	{
 		if(appPath[0] == 0)
 			strcpy(appPath, prefpath);
+		CopyString(prefFilePath, sizeof(prefFilePath), filepath);
 		return true;
 	}
 	return false;
@@ -909,6 +925,8 @@ LoadPrefsFromMethod (char * path)
 
 		if(appPath[0] == 0)
 			strcpy(appPath, prefpath);
+
+		CopyString(prefFilePath, sizeof(prefFilePath), filepath);
 	}
 
 	return retval;
