@@ -3,9 +3,10 @@
 All notable changes to FCE Ultra GX are recorded here, newest first. For the current features and setup instructions, see [README.md](README.md).
 
 ## Unreleased - Zapper sight calibration (Wii)
-* **Zapper Calibration.** With the Zapper as the controller, the in-game menu has a **Calibrate** button: shoot five targets with a Zapper shell's sights and the Wiimote's aim is corrected horizontally and vertically, separately, across the visible game picture. A live preview shows the corrected crosshair before you **Save**, **Retry** or **Cancel**; **Reset Aim** returns to the stock aim. The calibration is kept in `settings.xml`
+* **Zapper Calibration.** With the Zapper as the controller, the in-game menu has a **Calibrate** button: shoot five targets with a Zapper shell's sights and the Wiimote's aim is corrected horizontally and vertically, separately, across the visible game picture, including the perspective of pointing from where you sit (the aim stretches toward the picture's edges, more so close up or off to one side). A live preview shows the corrected crosshair before you **Save**, **Retry** or **Cancel**; **Reset Aim** returns to the stock aim. The calibration is kept in `settings.xml`
 * The in-game menu's Zapper layout: **Button Mappings | Saves | Controller** above, **Calibrate | Game Settings | Reset** below, and Game Genie beside Main Menu. It switches as soon as the controller is changed
 * With a calibration saved, the Wiimote keeps aiming the Zapper wherever the camera sees the sensor bar, including edges of the picture the stock pointer could not reach
+* The calibration screen's text is bold, so it holds up on an interlaced (480i) picture: the menu's text renderer can now thicken the font's glyphs itself (`GuiText::setBold()`)
 
 ## 4.0.5 - November 18, 2026
 * Rewrite expensive sound filter that was causing us to go over frame budget

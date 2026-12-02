@@ -8,6 +8,7 @@
 #include <math.h>
 #include <string.h>
 #include <utility>
+#include <algorithm>
 
 #include "zapperaim.h"
 
@@ -71,7 +72,8 @@ static void TestSyntheticExact()
 	CHECK(fabs(r.profile.xy) < 1e-9 && fabs(r.profile.yx) < 1e-9, "cross terms %g %g", r.profile.xy, r.profile.yx);
 	CHECK(fabs(r.profile.x0 - (-318.0 / 0.62)) < 1e-6, "x0 %.9f", r.profile.x0);
 	CHECK(fabs(r.profile.y0 - (-141.0 / 0.91)) < 1e-6, "y0 %.9f", r.profile.y0);
-	CHECK(r.centerError < 1e-9 && r.cornerRms < 1e-9, "errors %g %g", r.centerError, r.cornerRms);
+	CHECK(fabs(r.profile.px) < 1e-12 && fabs(r.profile.py) < 1e-12, "no perspective in an affine setup: %g %g", r.profile.px, r.profile.py);
+	CHECK(r.centerError < 1e-7 && r.rms < 1e-7, "errors %g %g", r.centerError, r.rms);
 	CHECK(fabs(r.scaleX - 1.0 / 0.62) < 1e-9 && fabs(r.scaleY - 1.0 / 0.91) < 1e-9, "scales %f %f", r.scaleX, r.scaleY);
 	CHECK(ZapperAim_IsUsable(r.profile), "usable");
 
@@ -83,7 +85,7 @@ static void TestSyntheticExact()
 			ZapperAimPoint c = { px + pw * gx / 20.0, py + ph * gy / 20.0 };
 			ZapperAimPoint i = TruthIr(T, c);
 			double ox, oy;
-			ZapperAim_Apply(r.profile, i.x, i.y, &ox, &oy);
+			CHECK(ZapperAim_Apply(r.profile, i.x, i.y, &ox, &oy), "apply");
 			worst = fmax(worst, hypot(ox - c.x, oy - c.y));
 		}
 	CHECK(worst < 1e-6, "grid worst %g", worst);
@@ -125,7 +127,7 @@ static void TestSyntheticTiltNoise()
 		ZapperAimFitResult r = ZapperAim_Calibrate(ir, targets, pw, ph);
 		if(r.status != ZapperAimFitStatus::OK)
 		{
-			CHECK(false, "trial %d status %d (centre %.2f, rms %.2f, tol %.2f)", trial, (int)r.status, r.centerError, r.cornerRms, r.tolerance);
+			CHECK(false, "trial %d status %d (centre %.2f, rms %.2f, tol %.2f)", trial, (int)r.status, r.centerError, r.rms, r.tolerance);
 			continue;
 		}
 		okCount++;
@@ -145,6 +147,169 @@ static void TestSyntheticTiltNoise()
 	// A camera unit of noise is 1-3 canvas units at these scales; the fit should stay within a few NES pixels
 	CHECK(worstGrid < 12.0, "worst grid error %.2f canvas units", worstGrid);
 	printf("  tilt/noise: %d/500 fitted, worst error anywhere on the picture %.2f canvas units\n", okCount, worstGrid);
+}
+
+// A perspective setup (the IR reading a projective function of the aim, different scales, offsets, a tilt):
+// recovered exactly, everywhere on the picture, from the five shots
+struct Homography { double m[9]; };
+static ZapperAimPoint ApplyH(const Homography & H, ZapperAimPoint p)
+{
+	const double w = H.m[6] * p.x + H.m[7] * p.y + H.m[8];
+	return { (H.m[0] * p.x + H.m[1] * p.y + H.m[2]) / w, (H.m[3] * p.x + H.m[4] * p.y + H.m[5]) / w };
+}
+static void TestPerspectiveExact()
+{
+	double px, py, pw, ph;
+	Picture(&px, &py, &pw, &ph);
+	ZapperAimPoint targets[ZAPPER_AIM_SHOTS], ir[ZAPPER_AIM_SHOTS];
+	ZapperAim_TargetPositions(px, py, pw, ph, targets);
+	double worstAll = 0;
+	for(int trial = 0; trial < 200; trial++)
+	{
+		const double ang = RandRange(-3, 3) * M_PI / 180.0, sx = RandRange(0.5, 1.2), sy = RandRange(0.5, 1.2);
+		Homography G = { { sx * cos(ang), -sy * sin(ang), RandRange(150, 450), sx * sin(ang), sy * cos(ang), RandRange(80, 350),
+			RandRange(-2.5e-4, 2.5e-4), RandRange(-2.5e-4, 2.5e-4), 1.0 } };
+		for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
+			ir[i] = ApplyH(G, targets[i]);
+		ZapperAimFitResult r = ZapperAim_Calibrate(ir, targets, pw, ph);
+		if(r.status != ZapperAimFitStatus::OK)
+		{
+			CHECK(false, "perspective trial %d: status %d", trial, (int)r.status);
+			continue;
+		}
+		CHECK(r.centerError < 1e-6, "perspective centre check %g", r.centerError);
+		for(int gy = 0; gy <= 16; gy++)
+			for(int gx = 0; gx <= 16; gx++)
+			{
+				ZapperAimPoint c = { px + pw * gx / 16.0, py + ph * gy / 16.0 };
+				ZapperAimPoint i = ApplyH(G, c);
+				double ox, oy;
+				CHECK(ZapperAim_Apply(r.profile, i.x, i.y, &ox, &oy), "apply");
+				worstAll = fmax(worstAll, hypot(ox - c.x, oy - c.y));
+			}
+	}
+	CHECK(worstAll < 1e-5, "perspective worst %g", worstAll);
+	printf("  perspective setups: worst error anywhere on the picture %.2g canvas units\n", worstAll);
+}
+
+// What the Wii Remote's camera sees when the player turns it to aim at a point on the TV: the sensor bar's image,
+// through a pinhole camera that yaws and pitches (libogc takes out the roll). Not exactly any 2D map; the affine fit
+// misses the stretch toward the edges, the perspective fit follows it.
+struct Room
+{
+	double tvWidth;		// metres, the picture's width on the canvas (640) is this
+	double distance;	// from the TV
+	double offX, offY;	// where the player sits, off the picture's centre (metres, + right, + down)
+	double barY;		// the sensor bar, above (-) the picture's centre
+	double focal;		// camera pixels per unit tangent
+};
+static ZapperAimPoint CameraSees(const Room & room, ZapperAimPoint canvas)
+{
+	const double k = room.tvWidth / 640.0;
+	const double Q[3] = { (canvas.x - 320) * k, (canvas.y - 240) * k, 0 };	// the aimed point (x right, y down, z toward the player)
+	const double P[3] = { room.offX, room.offY, room.distance };			// the remote
+	const double S[3] = { 0, room.barY, 0 };								// the sensor bar
+	double f[3] = { Q[0] - P[0], Q[1] - P[1], Q[2] - P[2] };
+	double n = sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+	for(double & c : f) c /= n;
+	// camera right = forward x world-down... kept level (no roll): right is horizontal
+	double r[3] = { -f[2], 0, f[0] };
+	n = sqrt(r[0] * r[0] + r[2] * r[2]);
+	for(double & c : r) c /= n;
+	const double d[3] = { r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0] }; // down = right x forward
+	const double v[3] = { S[0] - P[0], S[1] - P[1], S[2] - P[2] };
+	const double xc = v[0] * r[0] + v[1] * r[1] + v[2] * r[2];
+	const double yc = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
+	const double zc = v[0] * f[0] + v[1] * f[1] + v[2] * f[2];
+	// turning right moves the bar's image left; libogc reports it so that aiming right is +x, as is this
+	return { 512 - room.focal * xc / zc, 384 - room.focal * yc / zc };
+}
+static void TestPointingModel()
+{
+	double px, py, pw, ph;
+	Picture(&px, &py, &pw, &ph);
+	ZapperAimPoint targets[ZAPPER_AIM_SHOTS], ir[ZAPPER_AIM_SHOTS];
+	ZapperAim_TargetPositions(px, py, pw, ph, targets);
+	const Room rooms[] = {
+		{ 1.2, 2.5, 0.0, 0.3, -0.42, 1300 },	// a 55" TV from the couch, in front
+		{ 1.2, 1.8, 0.5, 0.4, -0.42, 1300 },	// closer, and off to one side
+		{ 1.8, 2.0, -0.5, 0.2, 0.55, 1300 },	// a big TV, sensor bar below, other side
+		{ 0.9, 3.0, 0.2, 0.0, -0.33, 1300 },	// a small TV from across the room
+	};
+	for(const Room & room : rooms)
+	{
+		for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
+			ir[i] = CameraSees(room, targets[i]);
+		ZapperAimFitResult r = ZapperAim_Calibrate(ir, targets, pw, ph);
+		ZapperAimProfile affine;
+		ZapperAim_FitAffine(ir, targets, ZAPPER_AIM_SHOTS, &affine);
+		CHECK(r.status == ZapperAimFitStatus::OK, "room %.1fm off %.1f: status %d (centre %.1f)", room.distance, room.offX, (int)r.status, r.centerError);
+		double worstP = 0, worstA = 0, minW = 1e9, maxW = -1e9;
+		for(int gy = 0; gy <= 16; gy++)
+			for(int gx = 0; gx <= 16; gx++)
+			{
+				ZapperAimPoint c = { px + pw * gx / 16.0, py + ph * gy / 16.0 };
+				ZapperAimPoint i = CameraSees(room, c);
+				double ox, oy;
+				if(ZapperAim_Apply(r.profile, i.x, i.y, &ox, &oy))
+					worstP = fmax(worstP, hypot(ox - c.x, oy - c.y));
+				else
+					worstP = INFINITY;
+				ZapperAim_Apply(affine, i.x, i.y, &ox, &oy);
+				worstA = fmax(worstA, hypot(ox - c.x, oy - c.y));
+			}
+		for(double x = 0; x <= ZAPPER_AIM_IR_WIDTH; x += ZAPPER_AIM_IR_WIDTH)
+			for(double y = 0; y <= ZAPPER_AIM_IR_HEIGHT; y += ZAPPER_AIM_IR_HEIGHT)
+			{
+				const double w = r.profile.px * x + r.profile.py * y + 1;
+				minW = fmin(minW, w); maxW = fmax(maxW, w);
+			}
+		CHECK(worstP < 0.7 * worstA, "perspective should clearly beat affine: %.2f vs %.2f", worstP, worstA);
+		CHECK(worstP < 20.0, "perspective worst %.2f canvas units (whole picture, edges past the targets included)", worstP);
+		printf("  room %.1f m, %+.1f m off centre: worst error affine %5.2f, perspective %5.2f canvas units (w %.2f..%.2f)\n",
+			room.distance, room.offX, worstA, worstP, minW, maxW);
+	}
+
+	// Over many rooms (32" to 90" TVs, 1.5 to 3.5 m away, up to 0.7 m off to the side, sensor bar above or below)
+	// with a canvas unit or so of aiming noise per shot: the worst error inside the targets, perspective against affine
+	const int N = 1000;
+	static double errA[N], errP[N];
+	int fitted = 0;
+	for(int k = 0; k < N; k++)
+	{
+		Room room = { RandRange(0.8, 2.0), RandRange(1.5, 3.5), RandRange(-0.7, 0.7), RandRange(-0.1, 0.6),
+			(Rand01() < 0.5 ? -1 : 1) * RandRange(0.35, 0.6), 1300 };
+		for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
+		{
+			ir[i] = CameraSees(room, targets[i]);
+			ir[i].x += Gauss();
+			ir[i].y += Gauss();
+		}
+		ZapperAimProfile P, A;
+		if(!ZapperAim_FitPerspective(ir, targets, ZAPPER_AIM_SHOTS, &P) || !ZapperAim_FitAffine(ir, targets, ZAPPER_AIM_SHOTS, &A))
+			continue;
+		double wp = 0, wa = 0;
+		for(int gy = 2; gy <= 14; gy++)
+			for(int gx = 2; gx <= 14; gx++)
+			{
+				ZapperAimPoint c = { px + pw * gx / 16.0, py + ph * gy / 16.0 };
+				ZapperAimPoint i = CameraSees(room, c);
+				double ox, oy;
+				if(ZapperAim_Apply(P, i.x, i.y, &ox, &oy)) wp = fmax(wp, hypot(ox - c.x, oy - c.y)); else wp = INFINITY;
+				ZapperAim_Apply(A, i.x, i.y, &ox, &oy); wa = fmax(wa, hypot(ox - c.x, oy - c.y));
+			}
+		errP[fitted] = wp;
+		errA[fitted] = wa;
+		fitted++;
+	}
+	std::sort(errA, errA + fitted);
+	std::sort(errP, errP + fitted);
+	const double medA = errA[fitted / 2], medP = errP[fitted / 2];
+	const double p90A = errA[fitted * 9 / 10], p90P = errP[fitted * 9 / 10];
+	CHECK(fitted == N, "fitted %d of %d", fitted, N);
+	CHECK(medP < 0.75 * medA && p90P < 0.75 * p90A, "perspective median %.2f / 90%% %.2f vs affine %.2f / %.2f", medP, p90P, medA, p90A);
+	printf("  %d random rooms, worst error inside the targets: affine median %.1f, 90%% %.1f; perspective median %.1f, 90%% %.1f\n",
+		N, medA, p90A, medP, p90P);
 }
 
 // Degenerate sets: every one is refused, none produces a profile
@@ -201,12 +366,26 @@ static void TestDegenerate()
 	r = ZapperAim_Calibrate(ir, targets, pw, ph);
 	CHECK(r.status != ZapperAimFitStatus::OK, "nan: status %d", (int)r.status);
 
-	// g) one corner fired at the wrong place: the corners disagree with any affine map
+	// g) one corner fired at the wrong place: a perspective map still passes through four points, so it is the
+	//    centre check (or the map being implausible) that catches it
 	for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
 		ir[i] = TruthIr(T, targets[i]);
 	ir[ZAPPER_AIM_LOWER_RIGHT].x -= 150;
 	r = ZapperAim_Calibrate(ir, targets, pw, ph);
-	CHECK(r.status == ZapperAimFitStatus::INCONSISTENT, "bad corner: status %d (rms %.1f)", (int)r.status, r.cornerRms);
+	CHECK(r.status != ZapperAimFitStatus::OK, "bad corner: status %d (centre %.1f)", (int)r.status, r.centerError);
+	// ...and a smaller slip of one corner too
+	for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
+		ir[i] = TruthIr(T, targets[i]);
+	ir[ZAPPER_AIM_UPPER_RIGHT].y += 40;
+	r = ZapperAim_Calibrate(ir, targets, pw, ph);
+	CHECK(r.status != ZapperAimFitStatus::OK, "slipped corner: status %d (centre %.1f)", (int)r.status, r.centerError);
+
+	// g2) two corners swapped diagonally (shot out of order): a twisted map
+	for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
+		ir[i] = TruthIr(T, targets[i]);
+	std::swap(ir[ZAPPER_AIM_UPPER_LEFT], ir[ZAPPER_AIM_LOWER_RIGHT]);
+	r = ZapperAim_Calibrate(ir, targets, pw, ph);
+	CHECK(r.status != ZapperAimFitStatus::OK, "diagonal swap: status %d", (int)r.status);
 
 	// h) the corners are fine, the centre shot is well off: the check rejects it, Retry is offered
 	for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
@@ -222,16 +401,20 @@ static void TestDegenerate()
 	r = ZapperAim_Calibrate(ir, targets, pw, ph);
 	CHECK(r.status == ZapperAimFitStatus::OK, "near-miss centre: status %d", (int)r.status);
 
-	// The direct fitter refuses too few or coincident points
+	// The direct fitters refuse too few, coincident or collinear points
 	ZapperAimProfile p;
 	CHECK(!ZapperAim_FitAffine(ir, targets, 2, &p), "two points");
-	ZapperAimPoint same[3] = { {1, 1}, {1, 1}, {1, 1} };
+	ZapperAimPoint same[4] = { {1, 1}, {1, 1}, {1, 1}, {1, 1} };
 	CHECK(!ZapperAim_FitAffine(same, targets, 3, &p), "coincident");
+	CHECK(!ZapperAim_FitPerspective(ir, targets, 3, &p), "perspective needs four");
+	CHECK(!ZapperAim_FitPerspective(same, targets, 4, &p), "perspective, coincident");
+	ZapperAimPoint line[4] = { {100, 100}, {200, 200}, {300, 300}, {400, 100} };
+	CHECK(!ZapperAim_FitPerspective(line, &targets[1], 4, &p), "perspective, three in a line");
 }
 
 static void TestUsable()
 {
-	ZapperAimProfile p = { true, 1.14, 0.0, -100.0, 0.0, 1.14, -50.0 };
+	ZapperAimProfile p = { true, 1.14, 0.0, -100.0, 0.0, 1.14, -50.0, 0.0, 0.0 };
 	CHECK(ZapperAim_IsUsable(p), "plain");
 	p.valid = false;
 	CHECK(!ZapperAim_IsUsable(p), "not marked valid");
@@ -240,10 +423,22 @@ static void TestUsable()
 	CHECK(!ZapperAim_IsUsable(z), "zeroed (a fresh settings file)");
 	z.valid = true;
 	CHECK(!ZapperAim_IsUsable(z), "valid flag but zero matrix");
-	ZapperAimProfile inf = { true, INFINITY, 0, 0, 0, 1, 0 };
+	ZapperAimProfile inf = { true, INFINITY, 0, 0, 0, 1, 0, 0, 0 };
 	CHECK(!ZapperAim_IsUsable(inf), "infinite");
-	ZapperAimProfile neg = { true, -1.1, 0, 700, 0, 1.1, 0 };
+	ZapperAimProfile neg = { true, -1.1, 0, 700, 0, 1.1, 0, 0, 0 };
 	CHECK(!ZapperAim_IsUsable(neg), "mirrored");
+	// a mild perspective is fine; one whose horizon falls inside the camera's view (the map folds there) is not,
+	// nor is one that swings wildly across it
+	ZapperAimProfile mild = { true, 1.14, 0.0, -100.0, 0.0, 1.14, -50.0, 1.5e-4, -0.8e-4 };
+	CHECK(ZapperAim_IsUsable(mild), "mild perspective");
+	ZapperAimProfile horizon = mild;
+	horizon.px = -1.2e-3; // w = 1 - 1.2e-3 * x reaches 0 at x = 833
+	CHECK(!ZapperAim_IsUsable(horizon), "horizon inside the view");
+	ZapperAimProfile wild = mild;
+	wild.px = 4e-3; // w from 1 to 5 across the view
+	CHECK(!ZapperAim_IsUsable(wild), "wild perspective");
+	double x, y;
+	CHECK(!ZapperAim_Apply(horizon, 900, 384, &x, &y), "no aim past the horizon");
 }
 
 static void TestMedianWindow()
@@ -304,6 +499,8 @@ int main()
 	TestTargets();
 	TestSyntheticExact();
 	TestSyntheticTiltNoise();
+	TestPerspectiveExact();
+	TestPointingModel();
 	TestDegenerate();
 	TestUsable();
 	TestMedianWindow();

@@ -232,7 +232,8 @@ bool ZapperAimCanvasPoint(const InputPadData& pad, float* canvasX, float* canvas
 		return false;
 
 	double x, y;
-	ZapperAim_Apply(EmuSettings.zapperAim, pad.irRawX, pad.irRawY, &x, &y);
+	if (!ZapperAim_Apply(EmuSettings.zapperAim, pad.irRawX, pad.irRawY, &x, &y))
+		return false;
 	*canvasX = (float)x;
 	*canvasY = (float)y;
 	return true;
@@ -259,7 +260,9 @@ static void UpdateCursorPosition(int chan)
 		// The calibrated Wiimote aim, applied to this frame's reading, replaces the stock pointer position
 		float aimX = pad.cursor_x;
 		float aimY = pad.cursor_y;
-		ZapperAimCanvasPoint(pad, &aimX, &aimY);
+		const bool calibrated = ZapperAimActive() && pad.irRawUsable && !pad.isTouch;
+		if (calibrated && !ZapperAimCanvasPoint(pad, &aimX, &aimY))
+			return; // the calibration can't place this reading: the Zapper stays where it was aimed last
 
 		// The video driver maps through the game's real on-screen placement
 		// (aspect correction, zoom, shift, cropping)

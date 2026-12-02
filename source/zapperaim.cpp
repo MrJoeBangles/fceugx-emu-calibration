@@ -12,9 +12,11 @@
 
 #include "zapperaim.h"
 
-// The fit is held to this fraction of the visible picture's longer side (about 19 canvas units, or 7-8 NES
-// pixels, on a picture that fills the 640-wide canvas): both the corners' agreement and the centre check
-#define ZAPPER_AIM_TOLERANCE 0.03
+// The fit is held to this fraction of the visible picture's longer side (about 19 canvas units, or 9-10 NES
+// pixels, on a 16:9-corrected picture): the centre check and the five shots' agreement. A real remote's turning
+// is not exactly a perspective map, so a careful calibration from a close or off-centre seat can miss the centre
+// by a few pixels; this still catches a shot fired away from its target.
+#define ZAPPER_AIM_TOLERANCE 0.04
 
 // A usable map: what a Wii Remote pointing at a TV from a couch can produce, and stock-like in orientation.
 // Canvas units per IR camera unit, along either axis. Stock maps 560 IR units onto 640, about 1.14; standing a
@@ -23,6 +25,9 @@
 #define ZAPPER_AIM_MAX_SCALE 12.0
 #define ZAPPER_AIM_MAX_ANISOTROPY 4.0	// one axis may not be more than this many times the other
 #define ZAPPER_AIM_MAX_TILT 30.0		// degrees
+// w, the perspective divisor, across the camera's view: 1 everywhere for an affine map
+#define ZAPPER_AIM_MIN_W 0.25
+#define ZAPPER_AIM_MAX_W 4.0
 
 void ZapperAim_TargetPositions(double x, double y, double w, double h, ZapperAimPoint out[ZAPPER_AIM_SHOTS])
 {
@@ -83,16 +88,264 @@ bool ZapperAim_FitAffine(const ZapperAimPoint * ir, const ZapperAimPoint * canva
 	p.yy = (-suv * suy + suu * svy) / det;
 	p.x0 = mcx - p.xx * mx - p.xy * my;
 	p.y0 = mcy - p.yx * mx - p.yy * my;
+	p.px = p.py = 0.0;
 	p.valid = true;
 
 	*out = p;
 	return true;
 }
 
-void ZapperAim_Apply(const ZapperAimProfile & p, double irX, double irY, double * canvasX, double * canvasY)
+/****************************************************************************
+ * Perspective fit
+ ***************************************************************************/
+// Gaussian elimination with partial pivoting: solves A x = b in place (x in b). A is n x n, row-major.
+static bool SolveLinear(double * A, double * b, int n)
 {
-	*canvasX = p.xx * irX + p.xy * irY + p.x0;
-	*canvasY = p.yx * irX + p.yy * irY + p.y0;
+	double largest = 0;
+	for(int i = 0; i < n * n; i++)
+		largest = std::max(largest, fabs(A[i]));
+	if(!(largest > 0))
+		return false;
+
+	for(int col = 0; col < n; col++)
+	{
+		int pivot = col;
+		for(int r = col + 1; r < n; r++)
+			if(fabs(A[r * n + col]) > fabs(A[pivot * n + col]))
+				pivot = r;
+		if(!(fabs(A[pivot * n + col]) > 1e-13 * largest))
+			return false; // singular
+		if(pivot != col)
+		{
+			for(int c = 0; c < n; c++)
+				std::swap(A[col * n + c], A[pivot * n + c]);
+			std::swap(b[col], b[pivot]);
+		}
+		for(int r = col + 1; r < n; r++)
+		{
+			const double f = A[r * n + col] / A[col * n + col];
+			for(int c = col; c < n; c++)
+				A[r * n + c] -= f * A[col * n + c];
+			b[r] -= f * b[col];
+		}
+	}
+	for(int r = n - 1; r >= 0; r--)
+	{
+		double sum = b[r];
+		for(int c = r + 1; c < n; c++)
+			sum -= A[r * n + c] * b[c];
+		b[r] = sum / A[r * n + r];
+		if(!isfinite(b[r]))
+			return false;
+	}
+	return true;
+}
+
+// Moves points to their centroid and scales them to an average distance of sqrt(2) from it (Hartley's
+// normalization), which keeps the fit well conditioned whatever the units
+struct Normalization
+{
+	double mx, my, s;
+	bool set(const ZapperAimPoint * pts, int count)
+	{
+		mx = my = 0;
+		for(int i = 0; i < count; i++) { mx += pts[i].x; my += pts[i].y; }
+		mx /= count; my /= count;
+		double d = 0;
+		for(int i = 0; i < count; i++) d += sqrt((pts[i].x - mx) * (pts[i].x - mx) + (pts[i].y - my) * (pts[i].y - my));
+		d /= count;
+		if(!(d > 1e-9))
+			return false; // all at one spot
+		s = sqrt(2.0) / d;
+		return true;
+	}
+};
+
+// q = (a b c d e f g h): U = (a u + b v + c) / (g u + h v + 1), V = (d u + e v + f) / (g u + h v + 1)
+static bool MapNormalized(const double * q, double u, double v, double * U, double * V)
+{
+	const double w = q[6] * u + q[7] * v + 1.0;
+	if(!(fabs(w) > 1e-9))
+		return false;
+	*U = (q[0] * u + q[1] * v + q[2]) / w;
+	*V = (q[3] * u + q[4] * v + q[5]) / w;
+	return true;
+}
+
+static double Cost(const double * q, const double * u, const double * v, const double * U, const double * V, int count)
+{
+	double sum = 0;
+	for(int i = 0; i < count; i++)
+	{
+		double pu, pv;
+		if(!MapNormalized(q, u[i], v[i], &pu, &pv))
+			return INFINITY;
+		sum += (pu - U[i]) * (pu - U[i]) + (pv - V[i]) * (pv - V[i]);
+	}
+	return sum;
+}
+
+bool ZapperAim_FitPerspective(const ZapperAimPoint * ir, const ZapperAimPoint * canvas, int count, ZapperAimProfile * out)
+{
+	if(!ir || !canvas || !out || count < 4 || count > 64)
+		return false;
+	for(int i = 0; i < count; i++)
+		if(!isfinite(ir[i].x) || !isfinite(ir[i].y) || !isfinite(canvas[i].x) || !isfinite(canvas[i].y))
+			return false;
+
+	Normalization ni, nc;
+	if(!ni.set(ir, count) || !nc.set(canvas, count))
+		return false;
+	double u[64], v[64], U[64], V[64];
+	for(int i = 0; i < count; i++)
+	{
+		u[i] = (ir[i].x - ni.mx) * ni.s;
+		v[i] = (ir[i].y - ni.my) * ni.s;
+		U[i] = (canvas[i].x - nc.mx) * nc.s;
+		V[i] = (canvas[i].y - nc.my) * nc.s;
+	}
+
+	// 1. The linear (algebraic) fit: two equations per point, linear in q once multiplied out
+	//    a u + b v + c - g u U - h v U = U,   d u + e v + f - g u V - h v V = V
+	double ata[64] = { 0 }, atb[8] = { 0 };
+	for(int i = 0; i < count; i++)
+	{
+		const double rows[2][8] = {
+			{ u[i], v[i], 1, 0, 0, 0, -u[i] * U[i], -v[i] * U[i] },
+			{ 0, 0, 0, u[i], v[i], 1, -u[i] * V[i], -v[i] * V[i] } };
+		const double rhs[2] = { U[i], V[i] };
+		for(int k = 0; k < 2; k++)
+			for(int r = 0; r < 8; r++)
+			{
+				atb[r] += rows[k][r] * rhs[k];
+				for(int c = 0; c < 8; c++)
+					ata[r * 8 + c] += rows[k][r] * rows[k][c];
+			}
+	}
+	double q[8];
+	memcpy(q, atb, sizeof(q));
+	if(!SolveLinear(ata, q, 8))
+		return false; // e.g. three of the points in a line: no single map through them
+
+	// 2. With more than four points, the least-squares fit of the error where it matters, on the screen
+	//    (Levenberg-Marquardt from the linear fit; four points are already fitted exactly)
+	if(count > 4)
+	{
+		double cost = Cost(q, u, v, U, V, count);
+		double lambda = 1e-3;
+		for(int iter = 0; iter < 50 && isfinite(cost); iter++)
+		{
+			double jtj[64] = { 0 }, jtr[8] = { 0 };
+			for(int i = 0; i < count; i++)
+			{
+				const double w = q[6] * u[i] + q[7] * v[i] + 1.0;
+				double pu = 0, pv = 0;
+				MapNormalized(q, u[i], v[i], &pu, &pv); // cannot fail: the cost of q, which used it, is finite
+				const double ju[8] = { u[i] / w, v[i] / w, 1 / w, 0, 0, 0, -pu * u[i] / w, -pu * v[i] / w };
+				const double jv[8] = { 0, 0, 0, u[i] / w, v[i] / w, 1 / w, -pv * u[i] / w, -pv * v[i] / w };
+				const double ru = pu - U[i], rv = pv - V[i];
+				for(int r = 0; r < 8; r++)
+				{
+					jtr[r] += ju[r] * ru + jv[r] * rv;
+					for(int c = 0; c < 8; c++)
+						jtj[r * 8 + c] += ju[r] * ju[c] + jv[r] * jv[c];
+				}
+			}
+
+			bool improved = false;
+			for(int tries = 0; tries < 10 && !improved; tries++)
+			{
+				double a[64], step[8], next[8];
+				memcpy(a, jtj, sizeof(a));
+				for(int r = 0; r < 8; r++)
+				{
+					a[r * 8 + r] += lambda * (jtj[r * 8 + r] > 0 ? jtj[r * 8 + r] : 1.0);
+					step[r] = -jtr[r];
+				}
+				if(SolveLinear(a, step, 8))
+				{
+					for(int r = 0; r < 8; r++)
+						next[r] = q[r] + step[r];
+					const double nextCost = Cost(next, u, v, U, V, count);
+					if(nextCost < cost)
+					{
+						const double gain = cost - nextCost;
+						memcpy(q, next, sizeof(q));
+						cost = nextCost;
+						lambda = std::max(lambda * 0.1, 1e-12);
+						improved = true;
+						if(gain < 1e-15 * (1.0 + cost))
+							iter = 1000; // converged
+						continue;
+					}
+				}
+				lambda *= 10.0;
+			}
+			if(!improved)
+				break; // as good as it gets
+		}
+	}
+
+	// 3. Back to IR and canvas units: H = Tc^-1 * Hn * Ti, then scaled so its last entry is 1
+	const double Hn[3][3] = { { q[0], q[1], q[2] }, { q[3], q[4], q[5] }, { q[6], q[7], 1.0 } };
+	const double Ti[3][3] = { { ni.s, 0, -ni.s * ni.mx }, { 0, ni.s, -ni.s * ni.my }, { 0, 0, 1 } };
+	const double Tc[3][3] = { { 1 / nc.s, 0, nc.mx }, { 0, 1 / nc.s, nc.my }, { 0, 0, 1 } };
+	double M[3][3] = { { 0 } }, H[3][3] = { { 0 } };
+	for(int r = 0; r < 3; r++)
+		for(int c = 0; c < 3; c++)
+			for(int k = 0; k < 3; k++)
+				M[r][c] += Hn[r][k] * Ti[k][c];
+	for(int r = 0; r < 3; r++)
+		for(int c = 0; c < 3; c++)
+			for(int k = 0; k < 3; k++)
+				H[r][c] += Tc[r][k] * M[k][c];
+	if(!(fabs(H[2][2]) > 1e-12))
+		return false;
+
+	ZapperAimProfile p;
+	p.xx = H[0][0] / H[2][2]; p.xy = H[0][1] / H[2][2]; p.x0 = H[0][2] / H[2][2];
+	p.yx = H[1][0] / H[2][2]; p.yy = H[1][1] / H[2][2]; p.y0 = H[1][2] / H[2][2];
+	p.px = H[2][0] / H[2][2]; p.py = H[2][1] / H[2][2];
+	p.valid = true;
+	const double c[8] = { p.xx, p.xy, p.x0, p.yx, p.yy, p.y0, p.px, p.py };
+	for(double x : c)
+		if(!isfinite(x))
+			return false;
+	*out = p;
+	return true;
+}
+
+bool ZapperAim_Apply(const ZapperAimProfile & p, double irX, double irY, double * canvasX, double * canvasY)
+{
+	const double w = p.px * irX + p.py * irY + 1.0;
+	if(!(w > 1e-3))
+		return false; // behind the map's horizon
+	const double x = (p.xx * irX + p.xy * irY + p.x0) / w;
+	const double y = (p.yx * irX + p.yy * irY + p.y0) / w;
+	if(!isfinite(x) || !isfinite(y))
+		return false;
+	*canvasX = x;
+	*canvasY = y;
+	return true;
+}
+
+/****************************************************************************
+ * Plausibility
+ ***************************************************************************/
+// The map's local linear part (its Jacobian) at an IR position
+static bool LocalLinear(const ZapperAimProfile & p, double x, double y, ZapperAimProfile * out)
+{
+	const double w = p.px * x + p.py * y + 1.0;
+	double X, Y;
+	if(!(w > 1e-3) || !ZapperAim_Apply(p, x, y, &X, &Y))
+		return false;
+	memset(out, 0, sizeof(*out));
+	out->xx = (p.xx - X * p.px) / w;
+	out->xy = (p.xy - X * p.py) / w;
+	out->yx = (p.yx - Y * p.px) / w;
+	out->yy = (p.yy - Y * p.py) / w;
+	out->valid = true;
+	return true;
 }
 
 // The linear part's singular values and rotation (closed form for 2x2)
@@ -109,29 +362,50 @@ static void Decompose(const ZapperAimProfile & p, double * sMax, double * sMin, 
 	*tiltDegrees = atan2(h, e) * (180.0 / M_PI);
 }
 
+// Pointing at a TV from a couch, around that spot: stock-like orientation (right is right, down is down; a mirrored
+// or swapped fit means shots went to the wrong targets), a believable scale, not far more stretched one way than the
+// other, and only a small tilt
+static bool PlausibleAt(const ZapperAimProfile & p, double x, double y)
+{
+	ZapperAimProfile j;
+	if(!LocalLinear(p, x, y, &j))
+		return false;
+	if(!(j.xx > 0) || !(j.yy > 0) || !(j.xx * j.yy - j.xy * j.yx > 0))
+		return false;
+	double sMax, sMin, tilt;
+	Decompose(j, &sMax, &sMin, &tilt);
+	return sMin >= ZAPPER_AIM_MIN_SCALE && sMax <= ZAPPER_AIM_MAX_SCALE && sMax <= sMin * ZAPPER_AIM_MAX_ANISOTROPY &&
+		fabs(tilt) <= ZAPPER_AIM_MAX_TILT;
+}
+
 static bool IsPlausibleMap(const ZapperAimProfile & p)
 {
-	const double c[6] = { p.xx, p.xy, p.x0, p.yx, p.yy, p.y0 };
+	const double c[8] = { p.xx, p.xy, p.x0, p.yx, p.yy, p.y0, p.px, p.py };
 	for(double v : c)
 		if(!isfinite(v))
 			return false;
 
-	// Same orientation as the stock pointer: right is right and down is down (a mirrored or swapped fit means
-	// shots went to the wrong targets)
-	if(!(p.xx > 0) || !(p.yy > 0) || !(p.xx * p.yy - p.xy * p.yx > 0))
+	// Across the camera's whole view the map stays in one piece: w (linear, so its extremes are at the corners) keeps
+	// well away from zero and doesn't swing wildly - pointing from a couch is only a mild perspective
+	const double corners[4][2] = { { 0, 0 }, { ZAPPER_AIM_IR_WIDTH, 0 }, { 0, ZAPPER_AIM_IR_HEIGHT }, { ZAPPER_AIM_IR_WIDTH, ZAPPER_AIM_IR_HEIGHT } };
+	for(const auto & k : corners)
+	{
+		const double w = p.px * k[0] + p.py * k[1] + 1.0;
+		if(!(w >= ZAPPER_AIM_MIN_W) || !(w <= ZAPPER_AIM_MAX_W))
+			return false;
+	}
+	// ...and never folds over: with w positive throughout, the orientation is the sign of the 3x3 determinant
+	const double det = p.xx * (p.yy - p.y0 * p.py) - p.xy * (p.yx - p.y0 * p.px) + p.x0 * (p.yx * p.py - p.yy * p.px);
+	if(!(det > 0))
 		return false;
 
-	double sMax, sMin, tilt;
-	Decompose(p, &sMax, &sMin, &tilt);
-	if(!(sMin >= ZAPPER_AIM_MIN_SCALE) || !(sMax <= ZAPPER_AIM_MAX_SCALE) || !(sMax <= sMin * ZAPPER_AIM_MAX_ANISOTROPY))
-		return false;
-	if(!(fabs(tilt) <= ZAPPER_AIM_MAX_TILT))
+	// Around the camera's middle, a believable pointer
+	if(!PlausibleAt(p, ZAPPER_AIM_IR_WIDTH * 0.5, ZAPPER_AIM_IR_HEIGHT * 0.5))
 		return false;
 
-	// The IR camera is 1024x768: its middle has to land somewhere near the canvas
+	// The camera's middle lands somewhere near the canvas
 	double cx, cy;
-	ZapperAim_Apply(p, 512.0, 384.0, &cx, &cy);
-	if(!(fabs(cx) < 100000.0) || !(fabs(cy) < 100000.0))
+	if(!ZapperAim_Apply(p, ZAPPER_AIM_IR_WIDTH * 0.5, ZAPPER_AIM_IR_HEIGHT * 0.5, &cx, &cy) || !(fabs(cx) < 100000.0) || !(fabs(cy) < 100000.0))
 		return false;
 
 	return true;
@@ -142,6 +416,17 @@ bool ZapperAim_IsUsable(const ZapperAimProfile & p)
 	return p.valid && IsPlausibleMap(p);
 }
 
+// A fit from shots: plausible as a whole, and where each shot was taken
+static bool PlausibleFit(const ZapperAimProfile & p, const ZapperAimPoint * ir, int count)
+{
+	if(!IsPlausibleMap(p))
+		return false;
+	for(int i = 0; i < count; i++)
+		if(!PlausibleAt(p, ir[i].x, ir[i].y))
+			return false;
+	return true;
+}
+
 ZapperAimFitResult ZapperAim_Calibrate(const ZapperAimPoint ir[ZAPPER_AIM_SHOTS], const ZapperAimPoint targets[ZAPPER_AIM_SHOTS],
 	double pictureW, double pictureH)
 {
@@ -150,28 +435,16 @@ ZapperAimFitResult ZapperAim_Calibrate(const ZapperAimPoint ir[ZAPPER_AIM_SHOTS]
 	r.status = ZapperAimFitStatus::DEGENERATE;
 	r.tolerance = ZAPPER_AIM_TOLERANCE * std::max(pictureW, pictureH);
 
-	// 1. The four corners alone
+	// 1. The four corners alone, which a perspective map passes through exactly
 	ZapperAimProfile corners;
-	if(!ZapperAim_FitAffine(&ir[ZAPPER_AIM_UPPER_LEFT], &targets[ZAPPER_AIM_UPPER_LEFT], 4, &corners) || !IsPlausibleMap(corners))
+	if(!ZapperAim_FitPerspective(&ir[ZAPPER_AIM_UPPER_LEFT], &targets[ZAPPER_AIM_UPPER_LEFT], 4, &corners) ||
+		!PlausibleFit(corners, ir, ZAPPER_AIM_SHOTS))
 		return r;
-
-	double ss = 0;
-	for(int i = ZAPPER_AIM_UPPER_LEFT; i < ZAPPER_AIM_SHOTS; i++)
-	{
-		double cx, cy;
-		ZapperAim_Apply(corners, ir[i].x, ir[i].y, &cx, &cy);
-		ss += (cx - targets[i].x) * (cx - targets[i].x) + (cy - targets[i].y) * (cy - targets[i].y);
-	}
-	r.cornerRms = sqrt(ss / 4.0);
-	if(!(r.cornerRms <= r.tolerance))
-	{
-		r.status = ZapperAimFitStatus::INCONSISTENT;
-		return r;
-	}
 
 	// 2. The centre shot, which played no part in that fit, is the check
 	double cx, cy;
-	ZapperAim_Apply(corners, ir[ZAPPER_AIM_CENTER].x, ir[ZAPPER_AIM_CENTER].y, &cx, &cy);
+	if(!ZapperAim_Apply(corners, ir[ZAPPER_AIM_CENTER].x, ir[ZAPPER_AIM_CENTER].y, &cx, &cy))
+		return r;
 	r.centerErrX = cx - targets[ZAPPER_AIM_CENTER].x;
 	r.centerErrY = cy - targets[ZAPPER_AIM_CENTER].y;
 	r.centerError = sqrt(r.centerErrX * r.centerErrX + r.centerErrY * r.centerErrY);
@@ -183,13 +456,30 @@ ZapperAimFitResult ZapperAim_Calibrate(const ZapperAimPoint ir[ZAPPER_AIM_SHOTS]
 
 	// 3. It passed, so it joins the final fit
 	ZapperAimProfile all;
-	if(!ZapperAim_FitAffine(ir, targets, ZAPPER_AIM_SHOTS, &all) || !IsPlausibleMap(all))
+	if(!ZapperAim_FitPerspective(ir, targets, ZAPPER_AIM_SHOTS, &all) || !PlausibleFit(all, ir, ZAPPER_AIM_SHOTS))
 		return r; // DEGENERATE
 
+	double ss = 0;
+	for(int i = 0; i < ZAPPER_AIM_SHOTS; i++)
+	{
+		double x, y;
+		if(!ZapperAim_Apply(all, ir[i].x, ir[i].y, &x, &y))
+			return r;
+		ss += (x - targets[i].x) * (x - targets[i].x) + (y - targets[i].y) * (y - targets[i].y);
+	}
+	r.rms = sqrt(ss / (double)ZAPPER_AIM_SHOTS);
+	if(!(r.rms <= r.tolerance))
+	{
+		r.status = ZapperAimFitStatus::INCONSISTENT;
+		return r;
+	}
+
+	ZapperAimProfile j;
 	double sMax, sMin;
-	Decompose(all, &sMax, &sMin, &r.tiltDegrees);
-	r.scaleX = sqrt(all.xx * all.xx + all.yx * all.yx);
-	r.scaleY = sqrt(all.xy * all.xy + all.yy * all.yy);
+	LocalLinear(all, ir[ZAPPER_AIM_CENTER].x, ir[ZAPPER_AIM_CENTER].y, &j);
+	Decompose(j, &sMax, &sMin, &r.tiltDegrees);
+	r.scaleX = sqrt(j.xx * j.xx + j.yx * j.yx);
+	r.scaleY = sqrt(j.xy * j.xy + j.yy * j.yy);
 	r.profile = all;
 	r.status = ZapperAimFitStatus::OK;
 	return r;

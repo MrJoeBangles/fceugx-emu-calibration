@@ -44,6 +44,8 @@ static void TestProfileRoundTrip()
 	p.yx = 0.0072621035058430718;
 	p.yy = 1.0989010989010988;		// 1 / 0.91
 	p.y0 = -154.94505494505495;
+	p.px = 1.2345678901234567e-04;	// a perspective fit's terms are tiny, so every digit counts
+	p.py = -7.0710678118654757e-05;
 	CHECK(ZapperAim_IsUsable(p), "test profile is usable");
 
 	memset(&EmuSettings, 0, sizeof(EmuSettings));
@@ -58,6 +60,7 @@ static void TestProfileRoundTrip()
 	CHECK(q.valid, "still valid after the round trip");
 	CHECK(SameBits(q.xx, p.xx) && SameBits(q.xy, p.xy) && SameBits(q.x0, p.x0), "X row bit-exact: %.17g %.17g %.17g", q.xx, q.xy, q.x0);
 	CHECK(SameBits(q.yx, p.yx) && SameBits(q.yy, p.yy) && SameBits(q.y0, p.y0), "Y row bit-exact: %.17g %.17g %.17g", q.yx, q.yy, q.y0);
+	CHECK(SameBits(q.px, p.px) && SameBits(q.py, p.py), "perspective terms bit-exact: %.17g %.17g", q.px, q.py);
 	CHECK(EmuSettings.controller == CTRL_ZAPPER && !EmuSettings.crosshair, "the neighbouring settings survive too");
 
 	// Same aim everywhere across the IR camera's range
@@ -66,17 +69,15 @@ static void TestProfileRoundTrip()
 		for(int x = 0; x <= 1024; x += 32)
 		{
 			double ax, ay, bx, by;
-			ZapperAim_Apply(p, x, y, &ax, &ay);
-			ZapperAim_Apply(q, x, y, &bx, &by);
+			CHECK(ZapperAim_Apply(p, x, y, &ax, &ay) && ZapperAim_Apply(q, x, y, &bx, &by), "apply");
 			worst = fmax(worst, fmax(fabs(ax - bx), fabs(ay - by)));
 		}
 	CHECK(worst == 0.0, "aim differs by %g after reload", worst);
 
 	// The old two-decimal format would not have reproduced it (why FtoStr isn't used)
 	const double rounded = atof(FtoStr((float)p.xx));
-	double ax, ay;
-	ZapperAim_Apply(p, 1000, 700, &ax, &ay);
 	CHECK(fabs((rounded - p.xx) * 1000) > 0.5, "two decimals would move the aim %.3f canvas units at the camera edge", (rounded - p.xx) * 1000);
+	CHECK(atof(FtoStr((float)p.px)) == 0.0, "two decimals would lose the perspective terms entirely");
 
 	// What the file holds
 	CHECK(xml.find("name=\"zapperAimValid\" value=\"1\"") != std::string::npos, "valid flag written");
@@ -86,7 +87,7 @@ static void TestProfileRoundTrip()
 	{
 		size_t line = xml.rfind('\n', at);
 		printf("  settings.xml lines:\n");
-		for(int i = 0; i < 7 && line != std::string::npos; i++)
+		for(int i = 0; i < 9 && line != std::string::npos; i++)
 		{
 			size_t next = xml.find('\n', line + 1);
 			printf("    %s\n", xml.substr(line + 1, next - line - 1).c_str());
@@ -135,6 +136,20 @@ static void TestNoProfile()
 		CHECK(decodePrefsData(), "decode damaged");
 		CHECK(!EmuSettings.zapperAim.valid, "damaged profile -> stock aiming: %s", d);
 	}
+
+	// A profile saved before the perspective terms existed (affine: no zapperAimPX/PY) loads as it was
+	std::string affineOnly = "<?xml version=\"1.0\"?>\n<file><section name=\"Controller\"><setting name=\"zapperAimValid\" value=\"1\"/>"
+		"<setting name=\"zapperAimXX\" value=\"1.0645748315676582\"/><setting name=\"zapperAimXY\" value=\"-0.0088582145125988537\"/>"
+		"<setting name=\"zapperAimX0\" value=\"-219.92376476531439\"/><setting name=\"zapperAimYX\" value=\"-0.00030590968992164416\"/>"
+		"<setting name=\"zapperAimYY\" value=\"1.0124993257592627\"/><setting name=\"zapperAimY0\" value=\"-220.10730452453325\"/>"
+		"</section></file>\n";
+	memset(&EmuSettings, 0, sizeof(EmuSettings));
+	EmuSettings.zapperAim.px = 123.0;	// left over from before: must not survive the load
+	EmuSettings.zapperAim.py = 456.0;
+	strcpy((char *)savebuffer, affineOnly.c_str());
+	CHECK(decodePrefsData(), "decode affine-only profile");
+	CHECK(EmuSettings.zapperAim.valid && EmuSettings.zapperAim.px == 0.0 && EmuSettings.zapperAim.py == 0.0 &&
+		EmuSettings.zapperAim.y0 == -220.10730452453325, "affine-only profile loads with no perspective");
 
 	// ...and the same file with everything present loads
 	std::string good = "<?xml version=\"1.0\"?>\n<file><section name=\"Controller\"><setting name=\"zapperAimValid\" value=\"1\"/>"

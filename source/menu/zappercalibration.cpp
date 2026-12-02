@@ -502,7 +502,7 @@ bool ZapperCalibrationScreen()
 				view.markerY = (float)(targets[ZAPPER_AIM_CENTER].y + fit.centerErrY);
 				break;
 			case ZapperAimFitStatus::INCONSISTENT:
-				body.setText("The four corner shots don't agree with each other, so no single correction fits them.");
+				body.setText("The five shots don't agree with each other, so no single correction fits them.");
 				status.setText("Try again, firing only when the sights are on the target.");
 				break;
 			default:
@@ -663,10 +663,9 @@ bool ZapperCalibrationScreen()
 				{
 					const InputPadData & pad = controller[lockChan]->getPadData();
 					int fx, fy;
-					if(pad.irRawUsable)
+					double cx, cy;
+					if(pad.irRawUsable && ZapperAim_Apply(fit.profile, pad.irRawX, pad.irRawY, &cx, &cy))
 					{
-						double cx, cy;
-						ZapperAim_Apply(fit.profile, pad.irRawX, pad.irRawY, &cx, &cy);
 						if(emu->mapPointerToFrame((float)cx, (float)cy, false, &fx, &fy))
 						{
 							sight.frameX = fx;

@@ -3,22 +3,29 @@
  *
  * zapperaim.h
  *
- * Zapper sight calibration: a 2D affine map from the Wii Remote's IR camera
- * position (libogc's smoothed ir.sx/ir.sy, before the stock pointer's aspect
- * scaling and bounds check) to the UI canvas - the space mapPointerToFrame()
- * takes. It is fitted from five shots at known targets, so horizontal and
- * vertical scale, offset and a small tilt are all corrected independently.
+ * Zapper sight calibration: a 2D perspective map (a homography) from the Wii
+ * Remote's IR camera position (libogc's smoothed ir.sx/ir.sy, before the
+ * stock pointer's aspect scaling and bounds check) to the UI canvas - the
+ * space mapPointerToFrame() takes. It is fitted from five shots at known
+ * targets, so horizontal and vertical scale, offset, a small tilt, and the
+ * perspective of pointing from where the player sits (the camera sees the
+ * aim move as the tangent of the angle turned, which stretches toward the
+ * picture's edges) are all corrected.
  *
  * Platform-agnostic: no libogc, no GUI. The menu builds the wizard on top.
  ***************************************************************************/
 #pragma once
 
-//! The saved calibration. canvas = [xx xy; yx yy] * ir + [x0; y0]
+//! The saved calibration:
+//!   canvasX = (xx * irX + xy * irY + x0) / w
+//!   canvasY = (yx * irX + yy * irY + y0) / w,   w = px * irX + py * irY + 1
+//! With px = py = 0 it is an affine map (what an earlier version saved).
 struct ZapperAimProfile
 {
 	bool	valid;
 	double	xx, xy, x0;
 	double	yx, yy, y0;
+	double	px, py;
 };
 
 struct ZapperAimPoint
@@ -40,12 +47,16 @@ enum
 //! Corner targets sit this far in from the edges of the visible picture
 #define ZAPPER_AIM_CORNER_INSET 0.10
 
+//! The IR camera's picture, in the units of ir.sx/ir.sy
+#define ZAPPER_AIM_IR_WIDTH 1024.0
+#define ZAPPER_AIM_IR_HEIGHT 768.0
+
 enum class ZapperAimFitStatus
 {
 	OK,
-	DEGENERATE,		//!< the corner shots do not span the picture, or give an implausible scale/orientation
-	INCONSISTENT,	//!< the corner shots do not agree with any affine map
-	CENTER_MISSED	//!< the corners agree, but the center shot (the independent check) is too far off
+	DEGENERATE,		//!< the shots do not span the picture, or give an implausible map (folded, mirrored, wild scale)
+	INCONSISTENT,	//!< the five shots together do not agree with any perspective map
+	CENTER_MISSED	//!< the corners give a map, but the center shot (the independent check) is too far off it
 };
 
 struct ZapperAimFitResult
@@ -55,10 +66,10 @@ struct ZapperAimFitResult
 	double centerErrX;			//!< center shot against the corners-only fit, canvas units
 	double centerErrY;
 	double centerError;			//!< length of (centerErrX, centerErrY)
-	double cornerRms;			//!< residual of the corners-only fit, canvas units
-	double tolerance;			//!< what centerError and cornerRms were held to, canvas units
-	double scaleX, scaleY;		//!< canvas units per IR unit along each axis (final fit)
-	double tiltDegrees;			//!< rotation part of the final fit
+	double rms;					//!< residual of the final, five-shot fit, canvas units
+	double tolerance;			//!< what centerError and rms were held to, canvas units
+	double scaleX, scaleY;		//!< canvas units per IR unit along each axis, at the center shot (final fit)
+	double tiltDegrees;			//!< rotation part of the final fit, at the center shot
 };
 
 /**
@@ -70,8 +81,14 @@ void ZapperAim_TargetPositions(double x, double y, double w, double h, ZapperAim
 /** Least-squares affine fit of canvas = A * ir + t over count (>= 3) pairs. False if the IR points are collinear. */
 bool ZapperAim_FitAffine(const ZapperAimPoint * ir, const ZapperAimPoint * canvas, int count, ZapperAimProfile * out);
 
-/** Maps an IR camera position through the profile. */
-void ZapperAim_Apply(const ZapperAimProfile & p, double irX, double irY, double * canvasX, double * canvasY);
+/**
+ * Perspective fit over count (>= 4) pairs: exact through four, the least-squares fit of the on-screen error
+ * through more. False if no map fits (three of the IR points in a line, for one).
+ */
+bool ZapperAim_FitPerspective(const ZapperAimPoint * ir, const ZapperAimPoint * canvas, int count, ZapperAimProfile * out);
+
+/** Maps an IR camera position through the profile. False where the map is undefined (it never is inside the camera's view for a usable profile). */
+bool ZapperAim_Apply(const ZapperAimProfile & p, double irX, double irY, double * canvasX, double * canvasY);
 
 /** The profile is marked valid, finite, and a plausible pointer map (see zapperaim.cpp). Stock aiming otherwise. */
 bool ZapperAim_IsUsable(const ZapperAimProfile & p);

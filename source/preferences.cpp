@@ -256,7 +256,7 @@ preparePrefsData ()
 	createXMLSetting("turboModeButton", "Turbo Mode Button", toStr(EmuSettings.turboModeButton));
 	createXMLSetting("gamepadMenuToggle", "Gamepad Menu Toggle", toStr(EmuSettings.gamepadMenuToggle));
 
-	// Zapper sight calibration: canvas = [XX XY; YX YY] * Wiimote IR + [X0; Y0]
+	// Zapper sight calibration: canvas = ([XX XY; YX YY] * Wiimote IR + [X0; Y0]) / (PX * IR x + PY * IR y + 1)
 	const ZapperAimProfile & aim = EmuSettings.zapperAim;
 	createXMLSetting("zapperAimValid", "Zapper Sight Calibration", BtoStr(ZapperAim_IsUsable(aim)));
 	createXMLSetting("zapperAimXX", "Zapper Aim X from IR X", DtoStrExact(aim.xx));
@@ -265,6 +265,8 @@ preparePrefsData ()
 	createXMLSetting("zapperAimYX", "Zapper Aim Y from IR X", DtoStrExact(aim.yx));
 	createXMLSetting("zapperAimYY", "Zapper Aim Y from IR Y", DtoStrExact(aim.yy));
 	createXMLSetting("zapperAimY0", "Zapper Aim Y Offset", DtoStrExact(aim.y0));
+	createXMLSetting("zapperAimPX", "Zapper Aim Perspective from IR X", DtoStrExact(aim.px));
+	createXMLSetting("zapperAimPY", "Zapper Aim Perspective from IR Y", DtoStrExact(aim.py));
 
 	createXMLControllers();
 
@@ -354,6 +356,11 @@ static void loadXMLZapperAim()
 	all = loadXMLSetting(&aim.yx, "zapperAimYX") && all;
 	all = loadXMLSetting(&aim.yy, "zapperAimYY") && all;
 	all = loadXMLSetting(&aim.y0, "zapperAimY0") && all;
+	// the perspective terms: absent from a profile saved before they existed, which is affine (both 0)
+	if(!loadXMLSetting(&aim.px, "zapperAimPX"))
+		aim.px = 0.0;
+	if(!loadXMLSetting(&aim.py, "zapperAimPY"))
+		aim.py = 0.0;
 	aim.valid = all && ZapperAim_IsUsable(aim); // anything missing or implausible: stock aiming
 	EmuSettings.zapperAim = aim;
 }
