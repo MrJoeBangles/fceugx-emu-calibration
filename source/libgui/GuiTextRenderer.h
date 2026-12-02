@@ -89,6 +89,7 @@ private:
 	FT_Library ftLibrary = nullptr;
 	FT_Face ftFace = nullptr;
 	int16_t currentPixelSize = 0;
+	bool currentBold = false; // glyphs are thickened (see setPixelSize())
 	bool ftKerningEnabled = false;
 
 	GlyphRenderer* renderer;
@@ -111,6 +112,7 @@ private:
 	struct SizeTable {
 		SizeTable* next;
 		int16_t pixelSize;
+		bool bold;
 		GlyphChunk* chunks; // newest first; only the first is partly used
 		uint8_t chunkUsed; // records used in the first chunk
 		WideEntry* wide; // null until a character above 255 is looked up; wideCap is a power of two
@@ -125,7 +127,9 @@ private:
 	static GlyphData missingGlyph;
 	static uint32_t metricsGeneration;
 
-	SizeTable* findSize(int16_t pixelSize);
+	SizeTable* findSize(int16_t pixelSize, bool bold);
+	// How much a bold glyph is thickened, across and up, in FreeType's 26.6 physical pixels: one design pixel
+	FT_Pos boldStrength() const;
 	void freeSize(SizeTable* table);
 	GlyphData* find(SizeTable* table, wchar_t charCode);
 	bool reserveWide(SizeTable* table);
@@ -169,7 +173,10 @@ public:
 	//!Selects the pixel size subsequent drawText()/getWidth()/getOffset()
 	//!calls use. Shaped glyphs are cached per size, so switching sizes
 	//!repeatedly doesn't re-shape glyphs already seen at that size.
-	void setPixelSize(int16_t pixelSize);
+	//!\param bold The font's glyphs thickened by a pixel across and up (FreeType emboldening): its strokes then
+	//!hold up on an interlaced picture. Bold glyphs are cached apart from the regular ones, rasterized once, and
+	//!advance a pixel further. Every call sets the weight, so a caller that doesn't ask for bold gets regular.
+	void setPixelSize(int16_t pixelSize, bool bold = false);
 
 	//! Destroys every cached glyph texture. Glyphs are re-rendered when next used.
 	void clearGlyphCache() { unloadFont(); }

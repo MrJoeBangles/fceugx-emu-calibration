@@ -13,6 +13,7 @@
 #include <new>
 #include FT_MODULE_H
 #include FT_SYSTEM_H
+#include FT_OUTLINE_H
 
 GuiTextRenderer* fontSystem;
 
@@ -94,7 +95,11 @@ void GuiTextRenderer::unloadFont() {
 	++metricsGeneration;
 }
 
-void GuiTextRenderer::setPixelSize(int16_t pixelSize) {
+void GuiTextRenderer::setPixelSize(int16_t pixelSize, bool bold) {
+	if (currentBold != bold) {
+		currentBold = bold;
+		current = nullptr; // the other weight's glyphs
+	}
 	if (currentPixelSize != pixelSize) {
 		currentPixelSize = pixelSize;
 		current = nullptr;
@@ -105,15 +110,20 @@ void GuiTextRenderer::setPixelSize(int16_t pixelSize) {
 	}
 }
 
+FT_Pos GuiTextRenderer::boldStrength() const {
+	return (FT_Pos)std::lround(64.0f * uiScale);
+}
+
 // --- Caching Engine ---
 
-GuiTextRenderer::SizeTable* GuiTextRenderer::findSize(int16_t pixelSize) {
+GuiTextRenderer::SizeTable* GuiTextRenderer::findSize(int16_t pixelSize, bool bold) {
 	for (SizeTable* t = sizeTables; t; t = t->next)
-		if (t->pixelSize == pixelSize) return t;
+		if (t->pixelSize == pixelSize && t->bold == bold) return t;
 
 	SizeTable* t = static_cast<SizeTable*>(std::calloc(1, sizeof(SizeTable))); // all zero: nothing cached yet
 	if (!t) return nullptr;
 	t->pixelSize = pixelSize;
+	t->bold = bold;
 	t->next = sizeTables;
 	sizeTables = t;
 	return t;
@@ -212,7 +222,9 @@ GlyphData* GuiTextRenderer::cacheGlyphData(wchar_t charCode) {
 			if ((uint32_t)charCode >= 256 && !reserveWide(table)) return nullptr; // out of memory: tried again next time
 			GlyphData* charData = newGlyph(table);
 			if (!charData) return nullptr;
-			charData->glyphAdvanceX = (uint16_t)ToDesignPixels(slot->advance.x >> 6, uiScale);
+			// bold thickens an outline to the right (see renderGlyph()): the pen moves on as much further
+			const FT_Pos extra = (currentBold && slot->format == FT_GLYPH_FORMAT_OUTLINE) ? boldStrength() : 0;
+			charData->glyphAdvanceX = (uint16_t)ToDesignPixels((slot->advance.x + extra) >> 6, uiScale);
 			charData->glyphAdvanceY = (uint16_t)ToDesignPixels(slot->advance.y >> 6, uiScale);
 			charData->glyphIndex = (uint32_t)gIndex;
 
@@ -231,8 +243,16 @@ void GuiTextRenderer::renderGlyph(GlyphData* charData) {
 	charData->rendered = true; // whatever happens below, it is not tried again
 
 	const FT_UInt gIndex = (FT_UInt)charData->glyphIndex;
-	bool loaded = FT_Load_Glyph(ftFace, gIndex, FT_LOAD_DEFAULT | FT_LOAD_RENDER | FT_LOAD_NO_BITMAP) == 0 ||
-	              FT_Load_Glyph(ftFace, gIndex, FT_LOAD_DEFAULT | FT_LOAD_RENDER) == 0;
+	bool loaded = false;
+	if (currentBold && FT_Load_Glyph(ftFace, gIndex, FT_LOAD_DEFAULT | FT_LOAD_NO_BITMAP) == 0 &&
+	    ftFace->glyph->format == FT_GLYPH_FORMAT_OUTLINE) {
+		// Thickened by a pixel across and up (its left and bottom edges stay put), then rasterized as usual
+		loaded = FT_Outline_EmboldenXY(&ftFace->glyph->outline, boldStrength(), boldStrength()) == 0 &&
+		         FT_Render_Glyph(ftFace->glyph, FT_RENDER_MODE_NORMAL) == 0;
+	}
+	if (!loaded)
+		loaded = FT_Load_Glyph(ftFace, gIndex, FT_LOAD_DEFAULT | FT_LOAD_RENDER | FT_LOAD_NO_BITMAP) == 0 ||
+		         FT_Load_Glyph(ftFace, gIndex, FT_LOAD_DEFAULT | FT_LOAD_RENDER) == 0;
 	if (!loaded || ftFace->glyph->format != FT_GLYPH_FORMAT_BITMAP || ftFace->glyph->bitmap.pixel_mode != FT_PIXEL_MODE_GRAY)
 		return;
 
@@ -262,7 +282,7 @@ void GuiTextRenderer::renderGlyph(GlyphData* charData) {
 
 GlyphData* GuiTextRenderer::glyph(wchar_t charCode) {
 	if (!current) {
-		current = findSize(currentPixelSize);
+		current = findSize(currentPixelSize, currentBold);
 		if (!current) return nullptr;
 	}
 

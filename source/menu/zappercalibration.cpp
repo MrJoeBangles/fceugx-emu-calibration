@@ -85,31 +85,6 @@ PixelColor Nes(int index)
 	}
 }
 
-//! This screen's text: light on black, which an interlaced picture (480i) is hardest on. A stroke one pixel high lives
-//! on one line of one field, and the deflicker filter thins it further, so each glyph is drawn four times, one pixel
-//! across and one line down, to give every stroke two lines and two pixels.
-class HeavyText : public GuiText
-{
-	public:
-		HeavyText(int size, PixelColor c) : GuiText(nullptr, size, c) {}
-
-		void draw() override
-		{
-			if(!isVisible())
-				return;
-			const int x = xoffset, y = yoffset;
-			static const int offsets[4][2] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } };
-			for(const auto & o : offsets)
-			{
-				xoffset = x + o[0];
-				yoffset = y + o[1];
-				GuiText::draw();
-			}
-			xoffset = x;
-			yoffset = y;
-		}
-};
-
 struct Picture
 {
 	float x, y, w, h;		// the visible picture on the canvas
@@ -313,13 +288,18 @@ bool ZapperCalibrationScreen()
 
 	// Text: a title, a line or two under it, a status line and a hint, centred on the picture. Each phase sets how wide
 	// it wraps, by what it has to stay clear of.
-	HeavyText title(26, Rgb(255, 255, 255));
-	HeavyText body(22, Rgb(236, 236, 240));
-	HeavyText status(22, Rgb(255, 210, 90));
-	HeavyText hint(20, Rgb(192, 192, 204));
+	// Bold, light on black: the case an interlaced picture (480i) is hardest on. A stroke one pixel high sits on one
+	// line of one field, and the deflicker filter thins it further; bold glyphs give every stroke two.
+	GuiText title(nullptr, 26, Rgb(255, 255, 255));
+	GuiText body(nullptr, 22, Rgb(236, 236, 240));
+	GuiText status(nullptr, 22, Rgb(255, 210, 90));
+	GuiText hint(nullptr, 20, Rgb(192, 192, 204));
 	GuiText * texts[] = { &title, &body, &status, &hint };
 	for(GuiText * t : texts)
+	{
 		t->setAlignment(ALIGN_H::CENTRE, ALIGN_V::TOP);
+		t->setBold(true);
+	}
 	auto setWrapWidth = [&](float w)
 	{
 		const int width = (int)std::max(240.0f, std::min(560.0f, w));
@@ -423,7 +403,7 @@ bool ZapperCalibrationScreen()
 		status.setColor(Rgb(255, 210, 90));
 		status.setText(nullptr);
 		hint.setText(nullptr);
-		title.setFontSize(p == Phase::CAPTURE ? 24 : 26); // the capture instruction fits one line
+		title.setFontSize(p == Phase::CAPTURE ? 22 : 26); // the capture instruction fits one line
 
 		switch(p)
 		{

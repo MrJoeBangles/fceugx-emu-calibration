@@ -183,7 +183,7 @@ int GuiText::getLongestWordWidth()
 	int longest = 0;
 	uint32_t p = 0;
 
-	fontSystem->setPixelSize(size);
+	fontSystem->setPixelSize(size, bold);
 	while(p < textLen)
 	{
 		while(p < textLen && text[p] == L' ')
@@ -215,6 +215,15 @@ void GuiText::setPresets(int sz, PixelColor c, int w, uint16_t s, ALIGN_H h, ALI
 	presetAlignmentVert = v;
 }
 
+void GuiText::setBold(bool b)
+{
+	if(bold == b)
+		return;
+	bold = b;
+	layoutValid = false; // bold glyphs are wider: the lines break elsewhere
+	this->forgetMeasurements();
+}
+
 void GuiText::setFontSize(int s)
 {
 	if(s == size)
@@ -231,7 +240,7 @@ void GuiText::measure()
 		return;
 
 	const GuiTextRun whole = { text, textLen };
-	fontSystem->setPixelSize(size);
+	fontSystem->setPixelSize(size, bold);
 	measuredW = fontSystem->getWidth(&whole, 1);
 	measuredH = fontSystem->getLineHeight(); // a line's height, not the height of these glyphs
 	measuredSize = size;
@@ -274,7 +283,7 @@ int GuiText::getLineCount()
 		return 1;
 
 	// laid out at the size draw() uses
-	fontSystem->setPixelSize(size * this->getScale());
+	fontSystem->setPixelSize(size * this->getScale(), bold);
 	if(!layoutValid || layoutGen != GuiTextRenderer::getMetricsGeneration())
 		buildLayout();
 	return lineCount;
@@ -524,7 +533,7 @@ void GuiText::draw()
 
 	int newSize = size*this->getScale();
 
-	fontSystem->setPixelSize(newSize);
+	fontSystem->setPixelSize(newSize, bold);
 
 	if(maxWidth == 0)
 	{

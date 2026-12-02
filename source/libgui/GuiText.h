@@ -64,6 +64,10 @@ class GuiText : public GuiElement
 		int getLineCount();
 		//!Gets the pixels added to the font size for the distance between wrapped lines
 		int getLineSpacing() const { return lineSpacing; }
+		//!Draws the text in bold: the font's glyphs thickened by a pixel across and up, so its strokes hold up on an
+		//!interlaced picture (see GuiTextRenderer::setPixelSize())
+		void setBold(bool b);
+		bool isBold() const { return bold; }
 		//!Gets the width of the text's widest word (words are split at spaces): the least width
 		//!that wrapping can fit the text in
 		int getLongestWordWidth();
@@ -135,6 +139,7 @@ class GuiText : public GuiElement
 		bool wrap; //!< Wrapping toggle
 		int nudgeY = 0; //!< Extra vertical offset when drawn, in design pixels
 		int lineSpacing = 6; //!< Pixels added to the font size for the distance between wrapped lines
+		bool bold = false; //!< Drawn and measured with the renderer's bold glyphs
 
 		// How the text is cut up when it has a maximum width. These are ranges of `text`, worked out when the
 		// text is first drawn after anything that changes them, and kept until then. Nothing is copied.
