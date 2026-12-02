@@ -25,7 +25,7 @@ class GuiImageData;
 class OgcEmulatorVideo : public EmulatorVideoDriver
 {
 	public:
-		OgcEmulatorVideo() : videoDriver(nullptr), updateVideo(true), frameX(0), frameY(0), frameW(0), frameH(0), holeArt(nullptr) {}
+		OgcEmulatorVideo() : videoDriver(nullptr), updateVideo(true), frameX(0), frameY(0), frameW(0), frameH(0), holeArt(nullptr), dotArt(nullptr) {}
 
 		void init(VideoDriver* videoDriver) override;
 		void resetVideo() override;
@@ -66,6 +66,7 @@ class OgcEmulatorVideo : public EmulatorVideoDriver
 		// Recomputed by updateScaling(); used to map the pointer to the frame.
 		float frameX, frameY, frameW, frameH;
 
-		// The Zapper's bullet hole (Zapper Crosshair: Bullet Hole), decoded the first time a hole is drawn
+		// The Zapper's shot marks (Zapper Crosshair: Bullet Hole, Red Dot), each decoded the first time it is drawn
 		GuiImageData* holeArt;
+		GuiImageData* dotArt;
 };

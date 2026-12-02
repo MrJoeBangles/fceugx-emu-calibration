@@ -318,7 +318,7 @@ static void UpdateCursorPosition(int chan)
 }
 
 /****************************************************************************
- * Bullet holes (Zapper Crosshair: Bullet Hole)
+ * Shot marks (Zapper Crosshair: Bullet Hole or Red Dot)
  *
  * A shot is the shoot button going down on any controller - the moment FCE
  * Ultra starts the Zapper's trigger pulse - at the framebuffer pixel the
@@ -334,15 +334,13 @@ static void UpdateZapperHoles()
 	const bool pressed = zapperShootHeld && !zapperShootWasHeld;
 	zapperShootWasHeld = zapperShootHeld;
 
-	if (EmuSettings.controller != CTRL_ZAPPER || EmuSettings.crosshair != ZAPPER_SIGHT_BULLET_HOLE)
+	if (EmuSettings.controller != CTRL_ZAPPER || !ZapperSightMarksShots(EmuSettings.crosshair))
 	{
 		zapperHoles.clear();
 		return;
 	}
 
-	// The holes age in game frames, so their timing follows the game's (a 50 Hz game's frames are longer)
-	const bool fiftyHz = FCEUI_GetCurrentVidSystem(NULL, NULL) == TIMING_PAL || EmuSettings.timing == TIMING_DENDY;
-	zapperHoles.advance(fiftyHz ? 1000.0 / 50.007 : 1000.0 / 60.0988);
+	zapperHoles.advance(); // the marks age in game frames, like the light gun flash they show against
 
 	if (pressed)
 		zapperHoles.shoot(pos_x, pos_y);

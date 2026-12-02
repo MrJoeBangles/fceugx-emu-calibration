@@ -27,6 +27,7 @@
 #include "../../libgui/GuiImageData.h"
 #include "videofilters.h"
 #include "bullet_hole_png.h"
+#include "red_dot_png.h"
 
 /*** 3D GX ***/
 #define TEX_WIDTH 512
@@ -390,7 +391,7 @@ void OgcEmulatorVideo::drawSquare(Mtx v)
 /****************************************************************************
  * drawZapperHoles
  *
- * The Zapper's bullet holes (zapperholes.h), over the game quad just drawn
+ * The Zapper's shot marks (zapperholes.h) - bullet holes or red dots - over the game quad just drawn
  * and inside the same overscan scissor, so the picture's edges clip them
  * the way they clip the game. Each is centred on its framebuffer pixel, and
  * is as many pixels of a 640x480 picture as the art has, whatever the zoom;
@@ -405,13 +406,17 @@ void OgcEmulatorVideo::drawZapperHoles(Mtx v)
 	if (count == 0 || !(frameW > 0.0f) || !(frameH > 0.0f))
 		return;
 
-	if (!holeArt)
-		holeArt = new GuiImageData(bullet_hole_png);
-	if (!holeArt->getTexture())
+	// Bullet Hole or Red Dot: the same marks, different art. The dot is round, so it isn't turned (turning would only
+	// soften it).
+	const bool dot = EmuSettings.crosshair == ZAPPER_SIGHT_RED_DOT;
+	GuiImageData*& art = dot ? dotArt : holeArt;
+	if (!art)
+		art = new GuiImageData(dot ? red_dot_png : bullet_hole_png);
+	if (!art->getTexture())
 		return;
 
 	GXTexObj holeTex;
-	GX_InitTexObj(&holeTex, holeArt->getTexture(), holeArt->getWidth(), holeArt->getHeight(), GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE);
+	GX_InitTexObj(&holeTex, art->getTexture(), art->getWidth(), art->getHeight(), GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE);
 	GX_InitTexObjFilterMode(&holeTex, GX_LINEAR, GX_LINEAR); // turned to any angle: filtered, not blocky
 	GX_LoadTexObj(&holeTex, GX_TEXMAP3); // the game's frame stays on TEXMAP0, the scanlines on TEXMAP1
 
@@ -457,8 +462,8 @@ void OgcEmulatorVideo::drawZapperHoles(Mtx v)
 	const float unitY = quadH / frameH;
 
 	// From the art's middle to its edges, in art pixels
-	const float halfW = holeArt->getWidth() * 0.5f;
-	const float halfH = holeArt->getHeight() * 0.5f;
+	const float halfW = art->getWidth() * 0.5f;
+	const float halfH = art->getHeight() * 0.5f;
 	static const float corner[4][4] = {	// x, y (down) from the middle, in half sizes; s, t
 		{ -1.0f, -1.0f, 0.0f, 0.0f },
 		{  1.0f, -1.0f, 1.0f, 0.0f },
@@ -474,8 +479,9 @@ void OgcEmulatorVideo::drawZapperHoles(Mtx v)
 		const float cx = left + (h.x + 0.5f) * quadW / NES_WIDTH;
 		const float cy = top - (h.y + 0.5f) * quadH / NES_HEIGHT;
 
-		const float c = cosf(h.angle);
-		const float s = sinf(h.angle);
+		const float angle = dot ? 0.0f : h.angle;
+		const float c = cosf(angle);
+		const float s = sinf(angle);
 		int a = (int)(h.strength * 255.0f + 0.5f);
 		const u8 alpha = (u8)(a < 0 ? 0 : (a > 255 ? 255 : a));
 

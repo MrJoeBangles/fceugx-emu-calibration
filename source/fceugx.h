@@ -110,8 +110,15 @@ enum {
 	ZAPPER_SIGHT_OFF = 0,
 	ZAPPER_SIGHT_CROSSHAIR,		// the crosshair, drawn into the game picture
 	ZAPPER_SIGHT_BULLET_HOLE,	// no crosshair: a bullet hole shows where each shot went, for a moment
+	ZAPPER_SIGHT_RED_DOT,		// the same, with a red dot
 	ZAPPER_SIGHT_LENGTH
 };
+
+// The choices that mark each shot for a moment (zapperholes.h), rather than showing a crosshair
+inline bool ZapperSightMarksShots(int sight)
+{
+	return sight == ZAPPER_SIGHT_BULLET_HOLE || sight == ZAPPER_SIGHT_RED_DOT;
+}
 
 enum {
 	HIDEOVERSCAN_OFF = 0,

@@ -37,23 +37,24 @@ uint32_t ZapperHoleTracker::nextRandom()
 	return rng;
 }
 
-float ZapperHoleTracker::strength(double ageMs)
+float ZapperHoleTracker::strength(int ageFrames)
 {
-	if(!(ageMs >= 0.0))
+	if(ageFrames < 0 || ageFrames >= ZAPPER_HOLE_HOLD_FRAMES + ZAPPER_HOLE_FADE_FRAMES)
 		return 0.0f;
-	if(ageMs <= ZAPPER_HOLE_HOLD_MS)
+	if(ageFrames < ZAPPER_HOLE_HOLD_FRAMES)
 		return 1.0f;
-	const double s = 1.0 - (ageMs - ZAPPER_HOLE_HOLD_MS) / ZAPPER_HOLE_FADE_MS;
-	return s > 0.0 ? (float)s : 0.0f;
+	// The fade's frames, 1 to ZAPPER_HOLE_FADE_FRAMES: 6/7, 5/7 ... 1/7 of full for a six-frame fade
+	const int step = ageFrames - ZAPPER_HOLE_HOLD_FRAMES + 1;
+	return 1.0f - (float)step / (float)(ZAPPER_HOLE_FADE_FRAMES + 1);
 }
 
-void ZapperHoleTracker::advance(double ms)
+void ZapperHoleTracker::advance()
 {
 	for(Slot & s : slots)
 	{
 		if(!s.live)
 			continue;
-		s.age += ms;
+		s.age++;
 		if(strength(s.age) <= 0.0f)
 			s.live = false;
 	}
@@ -77,7 +78,7 @@ void ZapperHoleTracker::shoot(int x, int y)
 	slot->x = x;
 	slot->y = y;
 	slot->angle = (float)((nextRandom() >> 8) * (6.283185307179586 / 16777216.0)); // 24 bits of a turn
-	slot->age = 0.0;
+	slot->age = 0;
 	slot->order = shots++;
 }
 

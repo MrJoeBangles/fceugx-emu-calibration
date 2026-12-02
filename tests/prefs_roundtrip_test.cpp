@@ -178,10 +178,10 @@ static void TestNoProfile()
 	CHECK(RoundTrip() > 0 && !EmuSettings.zapperAim.valid, "reset aim persists");
 }
 
-// Zapper Crosshair: Off, On, Bullet Hole through a save and load; the 1 and 0 an earlier version wrote; nonsense
+// Zapper Crosshair: Off, On, Bullet Hole, Red Dot through a save and load; the 1 and 0 an earlier version wrote; nonsense
 static void TestZapperSight()
 {
-	const int sights[] = { ZAPPER_SIGHT_OFF, ZAPPER_SIGHT_CROSSHAIR, ZAPPER_SIGHT_BULLET_HOLE };
+	const int sights[] = { ZAPPER_SIGHT_OFF, ZAPPER_SIGHT_CROSSHAIR, ZAPPER_SIGHT_BULLET_HOLE, ZAPPER_SIGHT_RED_DOT };
 	for(int sight : sights)
 	{
 		memset(&EmuSettings, 0, sizeof(EmuSettings));
@@ -199,7 +199,8 @@ static void TestZapperSight()
 		{ "true", ZAPPER_SIGHT_OFF, ZAPPER_SIGHT_CROSSHAIR },
 		{ "FALSE", ZAPPER_SIGHT_CROSSHAIR, ZAPPER_SIGHT_OFF },
 		{ "2", ZAPPER_SIGHT_OFF, ZAPPER_SIGHT_BULLET_HOLE },
-		{ "3", ZAPPER_SIGHT_CROSSHAIR, ZAPPER_SIGHT_CROSSHAIR },	// not a setting: left as it was
+		{ "3", ZAPPER_SIGHT_OFF, ZAPPER_SIGHT_RED_DOT },
+		{ "4", ZAPPER_SIGHT_CROSSHAIR, ZAPPER_SIGHT_CROSSHAIR },	// not a setting: left as it was
 		{ "-1", ZAPPER_SIGHT_BULLET_HOLE, ZAPPER_SIGHT_BULLET_HOLE },
 		{ "on", ZAPPER_SIGHT_OFF, ZAPPER_SIGHT_OFF },
 		{ "", ZAPPER_SIGHT_CROSSHAIR, ZAPPER_SIGHT_CROSSHAIR },

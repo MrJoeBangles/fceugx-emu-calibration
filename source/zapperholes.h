@@ -3,10 +3,10 @@
  *
  * zapperholes.h
  *
- * The Zapper Crosshair setting's Bullet Hole option: a bullet hole where each
- * shot went, over the game picture for a moment - long enough to see it
- * against the game's light gun flash - so you can tell how far off the aim
- * was without a crosshair on screen all the time.
+ * The Zapper Crosshair setting's Bullet Hole and Red Dot options: a mark
+ * where each shot went, over the game picture for a moment - through the
+ * game's light gun flash - so you can tell how far off the aim was without a
+ * crosshair on screen all the time. (The two differ only in the art.)
  *
  * This keeps track of the holes: where they are, which way round, how
  * strongly they show. pad.cpp reports the shots and the frames going by; the
@@ -16,10 +16,11 @@
 
 #include <stdint.h>
 
-//! A hole shows at full strength for this long after the shot: the game's light gun flash comes in the frames just
-//! after the trigger is pulled. Then it fades out over ZAPPER_HOLE_FADE_MS.
-#define ZAPPER_HOLE_HOLD_MS 50.0
-#define ZAPPER_HOLE_FADE_MS 40.0
+//! A mark shows at full strength for the shot's frame and the next (ZAPPER_HOLE_HOLD_FRAMES in all), then fades
+//! down over ZAPPER_HOLE_FADE_FRAMES more, each a step fainter, and is gone after that. Game frames: the light gun
+//! flash comes in the frames just after the trigger is pulled, whatever the frame rate.
+#define ZAPPER_HOLE_HOLD_FRAMES 2
+#define ZAPPER_HOLE_FADE_FRAMES 6
 
 //! The video drivers that draw the holes: Wii's and GameCube's. The Wii U's doesn't, so there the setting is only
 //! On or Off.
@@ -32,8 +33,8 @@
 //! Holes on screen at once (more would need shots closer together than the hold)
 #define ZAPPER_HOLE_MAX 8
 
-//! The bullet hole art (data/images/bullet_hole.png, 85x84) is drawn at its own size on a 640x480 picture, with its
-//! middle on the hit point
+//! The art (data/images/bullet_hole.png, 85x84; data/images/red_dot.png, 34x34) is drawn at its own size on a 640x480
+//! picture, with its middle on the hit point
 
 struct ZapperHole
 {
@@ -51,15 +52,16 @@ class ZapperHoleTracker
 		void clear();
 		//! Where the random angles start from
 		void seed(uint32_t s);
-		//! A frame of the game has gone by: every hole is that much older, and gone once it has faded
-		void advance(double ms);
+		//! A frame of the game has gone by: every hole is a frame older, and gone once it has faded
+		void advance();
 		//! A shot this frame, aimed at framebuffer pixel (x, y). With every slot in use, the oldest hole makes way.
 		void shoot(int x, int y);
 		//! The holes to draw now, oldest first (so the newest is on top). Returns how many.
 		int visible(ZapperHole * out, int max) const;
 
-		//! How strongly a hole shows at that age: 1 through the hold, then down to 0 over the fade
-		static float strength(double ageMs);
+		//! How strongly a hole shows that many frames after its shot: 1 through the hold, then a step fainter each frame
+		//! of the fade, then 0
+		static float strength(int ageFrames);
 
 	private:
 		struct Slot
@@ -67,7 +69,7 @@ class ZapperHoleTracker
 			bool live;
 			int x, y;
 			float angle;
-			double age;		//!< ms
+			int age;		//!< frames since the shot's frame
 			uint32_t order;	//!< which shot it was
 		};
 

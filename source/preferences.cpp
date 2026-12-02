@@ -361,7 +361,7 @@ bool ZapperAimSavedButUnusable()
 	return zapperAimRejected && !EmuSettings.zapperAim.valid;
 }
 
-// Zapper Crosshair: Off, On or Bullet Hole. An earlier version saved On and Off as 1 and 0, which still read the same;
+// Zapper Crosshair: Off, On, Bullet Hole or Red Dot. An earlier version saved On and Off as 1 and 0, which still read the same;
 // anything else leaves the setting as it was.
 static void loadXMLZapperSight()
 {
@@ -378,8 +378,8 @@ static void loadXMLZapperSight()
 	else if(*tmp >= '0' && *tmp <= '9')
 		sight = atoi(tmp);
 
-	if(sight == ZAPPER_SIGHT_BULLET_HOLE && !ZAPPER_HOLES_SUPPORTED)
-		sight = ZAPPER_SIGHT_OFF; // no crosshair, as asked; this one can't show the holes
+	if(ZapperSightMarksShots(sight) && !ZAPPER_HOLES_SUPPORTED)
+		sight = ZAPPER_SIGHT_OFF; // no crosshair, as asked; this one can't show the marks
 	if(sight >= ZAPPER_SIGHT_OFF && sight < ZAPPER_SIGHT_LENGTH)
 		EmuSettings.crosshair = sight;
 }

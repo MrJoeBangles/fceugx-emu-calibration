@@ -743,7 +743,7 @@ static void ZapperTipsPrompt()
 	static const char * tips[] = {
 		"Set your TV to its Game mode, if it has one.",
 		"Turn on Minimize Latency, to turn off all video post-processing while the Zapper is in use.",
-		"Set the Crosshair to Off or Bullet Hole.",
+		"Set the Crosshair to Off, Bullet Hole or Red Dot.",
 		"480i (the Wii's AV cable) may be slower than 480p (component cables).",
 	};
 	const int tipCount = sizeof(tips) / sizeof(tips[0]);
@@ -4067,11 +4067,13 @@ static int MenuSettingsEmulation()
 				break;
 
 			case 2:
-				// On, Off, Bullet Hole
+				// On, Off, Bullet Hole, Red Dot
 				if (EmuSettings.crosshair == ZAPPER_SIGHT_CROSSHAIR)
 					EmuSettings.crosshair = ZAPPER_SIGHT_OFF;
 				else if (EmuSettings.crosshair == ZAPPER_SIGHT_OFF && ZAPPER_HOLES_SUPPORTED)
 					EmuSettings.crosshair = ZAPPER_SIGHT_BULLET_HOLE;
+				else if (EmuSettings.crosshair == ZAPPER_SIGHT_BULLET_HOLE && ZAPPER_HOLES_SUPPORTED)
+					EmuSettings.crosshair = ZAPPER_SIGHT_RED_DOT;
 				else
 					EmuSettings.crosshair = ZAPPER_SIGHT_CROSSHAIR;
 				break;
@@ -4094,6 +4096,7 @@ static int MenuSettingsEmulation()
 			{
 				case ZAPPER_SIGHT_OFF: sprintf (options.value[2], "Off"); break;
 				case ZAPPER_SIGHT_BULLET_HOLE: sprintf (options.value[2], "Bullet Hole"); break;
+				case ZAPPER_SIGHT_RED_DOT: sprintf (options.value[2], "Red Dot"); break;
 				default: sprintf (options.value[2], "On"); break;
 			}
 

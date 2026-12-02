@@ -50,9 +50,10 @@ const Sight sights[] = {
 	{ ZAPPER_SIGHT_CROSSHAIR,	"On",			"A crosshair follows your aim all the time." },
 	{ ZAPPER_SIGHT_OFF,			"Off",			"Nothing over the game." },
 	{ ZAPPER_SIGHT_BULLET_HOLE,	"Bullet Hole",	"No crosshair. Each shot leaves a bullet hole for a moment, so you can see where it went." },
+	{ ZAPPER_SIGHT_RED_DOT,		"Red Dot",		"No crosshair. Each shot leaves a red dot for a moment, so you can see where it went." },
 };
 
-const size_t sightCount = ZAPPER_HOLES_SUPPORTED ? 3 : 2;
+const size_t sightCount = ZAPPER_HOLES_SUPPORTED ? 4 : 2;
 
 } // namespace
 
