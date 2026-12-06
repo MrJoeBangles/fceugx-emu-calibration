@@ -30,7 +30,7 @@
 #define ZAPPER_HOLES_SUPPORTED 1
 #endif
 
-//! Holes on screen at once (more would need shots closer together than the hold)
+//! Holes on screen at once, both players' together (more would need shots closer together than the hold)
 #define ZAPPER_HOLE_MAX 8
 
 //! The art (data/images/bullet_hole.png, 85x84; data/images/red_dot.png, 34x34) is drawn at its own size on a 640x480
@@ -41,6 +41,7 @@ struct ZapperHole
 	int x, y;		//!< the framebuffer pixel the Zapper was aimed at for the shot
 	float angle;	//!< radians, clockwise on screen; picked at random for each shot
 	float strength;	//!< 1 = fully shown, down to 0 as it fades
+	int player;		//!< whose shot (0 Player 1, 1 Player 2): Player 2's marks are drawn in other colors
 };
 
 class ZapperHoleTracker
@@ -54,8 +55,9 @@ class ZapperHoleTracker
 		void seed(uint32_t s);
 		//! A frame of the game has gone by: every hole is a frame older, and gone once it has faded
 		void advance();
-		//! A shot this frame, aimed at framebuffer pixel (x, y). With every slot in use, the oldest hole makes way.
-		void shoot(int x, int y);
+		//! A shot this frame by `player` (0 or 1), aimed at framebuffer pixel (x, y). With every slot in use, the oldest
+		//! hole makes way.
+		void shoot(int x, int y, int player = 0);
 		//! The holes to draw now, oldest first (so the newest is on top). Returns how many.
 		int visible(ZapperHole * out, int max) const;
 
@@ -68,6 +70,7 @@ class ZapperHoleTracker
 		{
 			bool live;
 			int x, y;
+			int player;
 			float angle;
 			int age;		//!< frames since the shot's frame
 			uint32_t order;	//!< which shot it was

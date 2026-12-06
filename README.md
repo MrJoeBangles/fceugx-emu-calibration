@@ -349,7 +349,8 @@ Press **Home** while playing to open the in-game menu (Saves, Button Mappings, R
 
 With the **Zapper** chosen as the controller, the in-game menu shows **Zapper** | **Game Settings** | **Reset** across its lower row (Game Genie moves beside Main Menu). **Zapper** opens a page with everything for the light gun:
 
-- **Calibrate**, below.
+- **Calibrate P1** and **Calibrate P2**, below: each player has their own calibration, for their own Wii Remote.
+- **Two Zappers**: a Zapper in each NES port, for two-player light gun games (see [Two Zappers](#two-zappers)).
 - **Tips**: how to keep latency as low as possible.
 - **Crosshair**: **On**, **Off**, **Bullet Hole** or **Red Dot** (the Zapper Crosshair setting, also in Game Settings, Emulation).
 - **Minimize Latency**: while the Zapper is the controller, no video post-processing: no upscaling filter, scanlines, bilinear filtering or hardware softening. Game Settings, Video keeps your settings for the other controllers and shows these greyed out while it applies. Of these, the upscaling filter is the one that costs time (it runs on the CPU every frame, and a frame that misses the TV's refresh is shown a frame later); the others are done by the GPU at no measurable cost, and are turned off so the Zapper gets the plain picture.
@@ -361,6 +362,12 @@ The shots fit a correction that sets the horizontal and vertical aim separately 
 To see how well you are aiming without a crosshair on screen, set the **Crosshair** to **Bullet Hole** or **Red Dot**: each shot leaves a bullet hole (at its own random angle) or a red dot over the game, centered on the pixel the Zapper was aimed at, through the game's light gun flash. It shows at full strength for the shot's frame and the next, then fades out a step each frame over six more; shots close together each leave their own. It is drawn over the picture, not into the game, so it never changes what the Zapper sees.
 
 **Save** writes the calibration to `settings.xml` straight away and shows where; it is used for Zapper aiming in every game, whether the **Zapper Crosshair** is on or off, and loads every time FCE Ultra GX starts. The first Calibrate screen says which calibration is in use, and **Reset Aim** there goes back to the stock aim. If the Wiimote loses sight of the sensor bar during a shot, you are told and can shoot that target again.
+
+### Two Zappers
+
+Turn on **Two Zappers** on the Zapper page for games written for two light guns. Wii Remote 1 is Player 1's Zapper, in the NES's second controller port, where a single Zapper always goes, so one-Zapper games still work with it. Wii Remote 2 is Player 2's Zapper, in the first port (read at $4016, Player 1's at $4017). Each Wii Remote fires and aims only its own Zapper. The switch takes effect when the game resumes. Player 2's crosshair is a red and white X, where Player 1's is the usual +; with Bullet Hole or Red Dot, Player 2's marks are amber cracks or a blue dot.
+
+Players standing side by side point at the screen from different angles, so each calibrates for themselves: **Calibrate P1** with Wii Remote 1 and **Calibrate P2** with Wii Remote 2, each from where they will stand. Each Wii Remote aims through its own calibration, with one Zapper or two; a player without one aims with the stock pointer.
 
 ## Saves
 

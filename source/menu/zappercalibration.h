@@ -16,8 +16,9 @@
 bool ZapperCalibrationAvailable();
 
 /**
- * Runs the calibration over the paused game until it is closed. EmuSettings.zapperAim changes only through Save
+ * Runs `player`'s calibration (0 Player 1, 1 Player 2; shot with that player's Wii Remote) over the paused game until
+ * it is closed. EmuSettings.zapperAim[player] changes only through Save
  * (the new fit) or Reset Aim (back to the stock pointer); either one saves the settings.
  * False if the application is exiting.
  */
-bool ZapperCalibrationScreen();
+bool ZapperCalibrationScreen(int player);

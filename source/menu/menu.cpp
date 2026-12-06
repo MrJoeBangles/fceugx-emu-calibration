@@ -3289,8 +3289,12 @@ static int MenuGameSettings()
  * MenuGameZapper
  *
  * The game menu's Zapper page (the Wii, with the Zapper as the controller):
- *   Calibrate              | Tips
- *   Crosshair (a popover)  | Minimize Latency (a switch)
+ *   Calibrate P1           | Calibrate P2              | Tips
+ *   Crosshair (a popover)  | Two Zappers (a switch)    | Minimize Latency (a switch)
+ *
+ * Each player calibrates for their own Wii Remote (Player 1 Wii Remote 1,
+ * Player 2 Wii Remote 2). Two Zappers puts Player 2's Zapper in the other NES
+ * port; it takes effect when the game resumes.
  ***************************************************************************/
 static int MenuGameZapper()
 {
@@ -3307,11 +3311,12 @@ static int MenuGameZapper()
 	trigHome.setButtonOnlyTrigger(-1, INPUT_BTN_HOME);
 	trigB.setSecondaryTrigger();
 
-	const int colX = 100;
+	const int colX = 200;
 	const int row1Y = 120;
 	const int row2Y = 250;
 
-	MenuLargeButton calibrateBtn("Calibrate", &iconCalibrate, -colX, row1Y);
+	MenuLargeButton calibrateBtn("Calibrate P1", &iconCalibrate, -colX, row1Y, 12);
+	MenuLargeButton calibrate2Btn("Calibrate P2", &iconCalibrate, 0, row1Y, 12);
 
 	// Tips: a large button with just its label
 	GuiText tipsBtnTxt("Tips", 22, (PixelColor){0, 0, 0, 255});
@@ -3331,6 +3336,25 @@ static int MenuGameZapper()
 	crosshairChip.onClick([&crosshairRequest]{ crosshairRequest = true; });
 	crosshairChip.setAlignment(ALIGN_H::CENTRE, ALIGN_V::TOP);
 	crosshairChip.setPosition(-colX, row2Y);
+
+	// Two Zappers: the label over a switch, like Minimize Latency
+	GuiText twoBtnTxt("Two Zappers", 20, (PixelColor){0, 0, 0, 255});
+	twoBtnTxt.setWrap(true, MENU_BTN_LARGE_W - 40);
+	twoBtnTxt.setLineSpacing(-2);
+	twoBtnTxt.setAlignment(ALIGN_H::CENTRE, ALIGN_V::TOP);
+	twoBtnTxt.setPosition(0, 10);
+	MenuSwitch twoSwitch(EmuSettings.zapperTwoPlayers);
+	twoSwitch.setAlignment(ALIGN_H::CENTRE, ALIGN_V::BOTTOM);
+	twoSwitch.setPosition(0, -12);
+	MenuButtonShape twoBtnImg(MenuButtonShape::LARGE, MENU_BTN_LARGE_W);
+	GuiButton twoBtn(MENU_BTN_LARGE_W, MENU_BTN_LARGE_H);
+	twoBtn.setAlignment(ALIGN_H::CENTRE, ALIGN_V::TOP);
+	twoBtn.setPosition(0, row2Y);
+	twoBtn.setLabel(&twoBtnTxt);
+	twoBtn.setImage(&twoBtnImg);
+	twoBtn.setIcon(&twoSwitch);
+	twoBtn.setTrigger(trigA);
+	twoBtn.setEffectGrow();
 
 	// Minimize Latency: the label over a switch, flipped where it is (like Game Genie on the game menu)
 	GuiText latencyBtnTxt("Minimize Latency", 20, (PixelColor){0, 0, 0, 255});
@@ -3359,8 +3383,10 @@ static int MenuGameZapper()
 	GuiWindow w(platform->getVideo()->getScreenWidth(), platform->getVideo()->getScreenHeight());
 	w.append(&titleTxt);
 	w.append(&calibrateBtn);
+	w.append(&calibrate2Btn);
 	w.append(&tipsBtn);
 	w.append(&crosshairChip);
+	w.append(&twoBtn);
 	w.append(&latencyBtn);
 	w.append(&closeBtn);
 	w.append(&backBtn);
@@ -3375,9 +3401,23 @@ static int MenuGameZapper()
 
 		if(calibrateBtn.getState() == STATE::CLICKED)
 		{
-			if(!ZapperCalibrationScreen())
+			if(!ZapperCalibrationScreen(0))
 				return MENU_EXIT;
 			SelectButton(w, calibrateBtn);
+		}
+		else if(calibrate2Btn.getState() == STATE::CLICKED)
+		{
+			if(!ZapperCalibrationScreen(1))
+				return MENU_EXIT;
+			SelectButton(w, calibrate2Btn);
+		}
+		else if(twoBtn.getState() == STATE::CLICKED)
+		{
+			EmuSettings.zapperTwoPlayers = !EmuSettings.zapperTwoPlayers;
+			twoSwitch.setOn(EmuSettings.zapperTwoPlayers);
+			const int chan = twoBtn.getStateChan();
+			twoBtn.resetState();
+			twoBtn.setState(STATE::SELECTED, chan);
 		}
 		else if(tipsBtn.getState() == STATE::CLICKED)
 		{

@@ -60,7 +60,7 @@ void ZapperHoleTracker::advance()
 	}
 }
 
-void ZapperHoleTracker::shoot(int x, int y)
+void ZapperHoleTracker::shoot(int x, int y, int player)
 {
 	Slot * slot = nullptr;
 	for(Slot & s : slots)
@@ -77,6 +77,7 @@ void ZapperHoleTracker::shoot(int x, int y)
 	slot->live = true;
 	slot->x = x;
 	slot->y = y;
+	slot->player = player;
 	slot->angle = (float)((nextRandom() >> 8) * (6.283185307179586 / 16777216.0)); // 24 bits of a turn
 	slot->age = 0;
 	slot->order = shots++;
@@ -106,6 +107,7 @@ int ZapperHoleTracker::visible(ZapperHole * out, int max) const
 		out[count].y = live[i]->y;
 		out[count].angle = live[i]->angle;
 		out[count].strength = strength(live[i]->age);
+		out[count].player = live[i]->player;
 	}
 	return count;
 }

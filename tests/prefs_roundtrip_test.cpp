@@ -55,11 +55,11 @@ static void TestProfileRoundTrip()
 	EmuSettings.controller = CTRL_ZAPPER;
 	EmuSettings.crosshair = ZAPPER_SIGHT_OFF;
 	EmuSettings.videoZoomHor = EmuSettings.videoZoomVert = 1.0f;
-	EmuSettings.zapperAim = p;
+	EmuSettings.zapperAim[0] = p;
 
 	std::string xml;
 	CHECK(RoundTrip(&xml) > 0, "decode");
-	const ZapperAimProfile & q = EmuSettings.zapperAim;
+	const ZapperAimProfile & q = EmuSettings.zapperAim[0];
 	CHECK(q.valid, "still valid after the round trip");
 	CHECK(SameBits(q.xx, p.xx) && SameBits(q.xy, p.xy) && SameBits(q.x0, p.x0), "X row bit-exact: %.17g %.17g %.17g", q.xx, q.xy, q.x0);
 	CHECK(SameBits(q.yx, p.yx) && SameBits(q.yy, p.yy) && SameBits(q.y0, p.y0), "Y row bit-exact: %.17g %.17g %.17g", q.yx, q.yy, q.y0);
@@ -102,7 +102,7 @@ static void TestProfileRoundTrip()
 	}
 
 	// A second round trip is stable
-	CHECK(RoundTrip() > 0 && SameBits(EmuSettings.zapperAim.x0, p.x0) && EmuSettings.zapperAim.valid, "second round trip");
+	CHECK(RoundTrip() > 0 && SameBits(EmuSettings.zapperAim[0].x0, p.x0) && EmuSettings.zapperAim[0].valid, "second round trip");
 }
 
 static void TestNoProfile()
@@ -110,7 +110,7 @@ static void TestNoProfile()
 	// Fresh defaults: no calibration, stock aiming, and it stays that way through a save and load
 	memset(&EmuSettings, 0, sizeof(EmuSettings));
 	CHECK(RoundTrip() > 0, "decode");
-	CHECK(!EmuSettings.zapperAim.valid && !ZapperAim_IsUsable(EmuSettings.zapperAim), "no profile -> stock");
+	CHECK(!EmuSettings.zapperAim[0].valid && !ZapperAim_IsUsable(EmuSettings.zapperAim[0]), "no profile -> stock");
 
 	// A settings.xml from before this feature (no zapperAim settings at all)
 	const char * old =
@@ -120,8 +120,8 @@ static void TestNoProfile()
 	memset(&EmuSettings, 0, sizeof(EmuSettings));
 	strcpy((char *)savebuffer, old);
 	CHECK(decodePrefsData(), "decode old file");
-	CHECK(!EmuSettings.zapperAim.valid, "old file -> stock aiming");
-	CHECK(!ZapperAimSavedButUnusable(), "no calibration saved is not a damaged one");
+	CHECK(!EmuSettings.zapperAim[0].valid, "old file -> stock aiming");
+	CHECK(!ZapperAimSavedButUnusable(0), "no calibration saved is not a damaged one");
 
 	// Marked valid but with a coefficient missing or damaged: stock aiming, never a half-loaded profile
 	const char * damaged[] = {
@@ -141,8 +141,8 @@ static void TestNoProfile()
 		memset(&EmuSettings, 0, sizeof(EmuSettings));
 		strcpy((char *)savebuffer, f.c_str());
 		CHECK(decodePrefsData(), "decode damaged");
-		CHECK(!EmuSettings.zapperAim.valid, "damaged profile -> stock aiming: %s", d);
-		CHECK(ZapperAimSavedButUnusable(), "and the calibration screen is told why: %s", d);
+		CHECK(!EmuSettings.zapperAim[0].valid, "damaged profile -> stock aiming: %s", d);
+		CHECK(ZapperAimSavedButUnusable(0), "and the calibration screen is told why: %s", d);
 	}
 
 	// A profile saved before the perspective terms existed (affine: no zapperAimPX/PY) loads as it was
@@ -152,15 +152,15 @@ static void TestNoProfile()
 		"<setting name=\"zapperAimYY\" value=\"1.0124993257592627\"/><setting name=\"zapperAimY0\" value=\"-220.10730452453325\"/>"
 		"</section></file>\n";
 	memset(&EmuSettings, 0, sizeof(EmuSettings));
-	EmuSettings.zapperAim.px = 123.0;	// left over from before: must not survive the load
-	EmuSettings.zapperAim.py = 456.0;
-	EmuSettings.zapperAim.kx[0] = 5.0;
-	EmuSettings.zapperAim.shots = 7;
+	EmuSettings.zapperAim[0].px = 123.0;	// left over from before: must not survive the load
+	EmuSettings.zapperAim[0].py = 456.0;
+	EmuSettings.zapperAim[0].kx[0] = 5.0;
+	EmuSettings.zapperAim[0].shots = 7;
 	strcpy((char *)savebuffer, affineOnly.c_str());
 	CHECK(decodePrefsData(), "decode affine-only profile");
-	CHECK(EmuSettings.zapperAim.valid && EmuSettings.zapperAim.px == 0.0 && EmuSettings.zapperAim.py == 0.0 &&
-		EmuSettings.zapperAim.y0 == -220.10730452453325, "affine-only profile loads with no perspective");
-	CHECK(EmuSettings.zapperAim.kx[0] == 0.0 && EmuSettings.zapperAim.ky[2] == 0.0 && EmuSettings.zapperAim.shots == 0,
+	CHECK(EmuSettings.zapperAim[0].valid && EmuSettings.zapperAim[0].px == 0.0 && EmuSettings.zapperAim[0].py == 0.0 &&
+		EmuSettings.zapperAim[0].y0 == -220.10730452453325, "affine-only profile loads with no perspective");
+	CHECK(EmuSettings.zapperAim[0].kx[0] == 0.0 && EmuSettings.zapperAim[0].ky[2] == 0.0 && EmuSettings.zapperAim[0].shots == 0,
 		"...and no curve, and no count of targets"); 
 
 	// ...and the same file with everything present loads
@@ -170,12 +170,12 @@ static void TestNoProfile()
 		"</section></file>\n";
 	memset(&EmuSettings, 0, sizeof(EmuSettings));
 	strcpy((char *)savebuffer, good.c_str());
-	CHECK(decodePrefsData() && EmuSettings.zapperAim.valid && EmuSettings.zapperAim.y0 == 5.0, "complete profile loads");
-	CHECK(!ZapperAimSavedButUnusable(), "a good profile is not reported damaged");
+	CHECK(decodePrefsData() && EmuSettings.zapperAim[0].valid && EmuSettings.zapperAim[0].y0 == 5.0, "complete profile loads");
+	CHECK(!ZapperAimSavedButUnusable(0), "a good profile is not reported damaged");
 
 	// Reset Aim (valid cleared) is written as not valid and reads back as stock
-	EmuSettings.zapperAim.valid = false;
-	CHECK(RoundTrip() > 0 && !EmuSettings.zapperAim.valid, "reset aim persists");
+	EmuSettings.zapperAim[0].valid = false;
+	CHECK(RoundTrip() > 0 && !EmuSettings.zapperAim[0].valid, "reset aim persists");
 }
 
 // Zapper Crosshair: Off, On, Bullet Hole, Red Dot through a save and load; the 1 and 0 an earlier version wrote; nonsense
@@ -233,6 +233,50 @@ static void TestMinimizeLatency()
 	CHECK(decodePrefsData() && !EmuSettings.zapperMinimizeLatency, "a file from before it: off");
 }
 
+// Two Zappers: each player's calibration is saved and loaded separately, Player 1's under the keys a single one used
+static void TestTwoPlayers()
+{
+	ZapperAimProfile a, b;
+	memset(&a, 0, sizeof(a));
+	a.valid = true; a.xx = 1.25; a.yy = 1.1; a.x0 = -100.5; a.y0 = -60.25; a.shots = 5;
+	b = a;
+	b.xx = 1.4000000000000001; b.x0 = -180.125; b.kx[0] = 3.5; b.px = 0.0; b.shots = 9;
+	CHECK(ZapperAim_IsUsable(a) && ZapperAim_IsUsable(b), "test profiles usable");
+
+	memset(&EmuSettings, 0, sizeof(EmuSettings));
+	EmuSettings.videoZoomHor = EmuSettings.videoZoomVert = 1.0f;
+	EmuSettings.zapperTwoPlayers = true;
+	EmuSettings.zapperAim[0] = a;
+	EmuSettings.zapperAim[1] = b;
+	std::string xml;
+	CHECK(RoundTrip(&xml) > 0, "decode");
+	CHECK(EmuSettings.zapperTwoPlayers, "Two Zappers survives");
+	CHECK(EmuSettings.zapperAim[0].valid && SameBits(EmuSettings.zapperAim[0].x0, a.x0) && EmuSettings.zapperAim[0].shots == 5, "Player 1's");
+	CHECK(EmuSettings.zapperAim[1].valid && SameBits(EmuSettings.zapperAim[1].x0, b.x0) && SameBits(EmuSettings.zapperAim[1].xx, b.xx)
+		&& EmuSettings.zapperAim[1].kx[0] == 3.5 && EmuSettings.zapperAim[1].shots == 9, "Player 2's, kept apart from Player 1's");
+	CHECK(xml.find("name=\"zapperAimX0\" value=\"-100.5\"") != std::string::npos, "Player 1 under the old keys");
+	CHECK(xml.find("name=\"zapperAimP2X0\" value=\"-180.125\"") != std::string::npos, "Player 2 under zapperAimP2...");
+
+	// Only Player 2 calibrated
+	EmuSettings.zapperAim[0].valid = false;
+	CHECK(RoundTrip() > 0 && !EmuSettings.zapperAim[0].valid && EmuSettings.zapperAim[1].valid, "Player 2 alone");
+
+	// A file from before Two Zappers: one calibration, which is Player 1's; Player 2 aims stock, one Zapper
+	memset(&EmuSettings, 0, sizeof(EmuSettings));
+	EmuSettings.zapperAim[0] = a;
+	CHECK(RoundTrip(&xml) > 0, "decode");
+	size_t at;
+	while((at = xml.find("zapperTwoPlayers")) != std::string::npos)
+		xml.replace(at, 16, "zapperUnknownXX1");
+	while((at = xml.find("zapperAimP2")) != std::string::npos)
+		xml.replace(at, 11, "zapperOldP2");
+	memset(&EmuSettings, 0, sizeof(EmuSettings));
+	strcpy((char *)savebuffer, xml.c_str());
+	CHECK(decodePrefsData() && EmuSettings.zapperAim[0].valid && !EmuSettings.zapperAim[1].valid && !EmuSettings.zapperTwoPlayers,
+		"old file: Player 1's calibration, Player 2 stock, one Zapper");
+	CHECK(!ZapperAimSavedButUnusable(1), "and Player 2's is not reported damaged");
+}
+
 int main()
 {
 	printf("settings.xml round trip\n");
@@ -241,6 +285,7 @@ int main()
 	TestNoProfile();
 	TestZapperSight();
 	TestMinimizeLatency();
+	TestTwoPlayers();
 	printf("%d checks, %d failures\n", checks, failures);
 	return failures ? 1 : 0;
 }

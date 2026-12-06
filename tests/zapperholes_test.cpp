@@ -139,12 +139,28 @@ static void TestAngles()
 	CHECK(z.visible(h, 2) == 2 && h[0].angle != h[1].angle, "seed 0 still turns them");
 }
 
+// Two Zappers: each mark remembers whose shot it was
+static void TestPlayers()
+{
+	ZapperHoleTracker t;
+	ZapperHole h[ZAPPER_HOLE_MAX];
+	t.shoot(10, 10);			// one Zapper: Player 1's
+	t.shoot(20, 20, 1);			// Player 2, the same frame
+	t.advance();
+	t.shoot(30, 30, 0);
+	const int n = t.visible(h, ZAPPER_HOLE_MAX);
+	CHECK(n == 3, "three marks: %d", n);
+	CHECK(h[0].player == 0 && h[1].player == 1 && h[2].player == 0, "players %d %d %d", h[0].player, h[1].player, h[2].player);
+	CHECK(h[1].x == 20 && h[1].y == 20, "Player 2's at its own pixel");
+}
+
 int main()
 {
 	TestStrengthCurve();
 	TestFrameByFrame();
 	TestHolesAndOrder();
 	TestAngles();
+	TestPlayers();
 	printf("%d checks, %d failures\n", checks, failures);
 	return failures ? 1 : 0;
 }

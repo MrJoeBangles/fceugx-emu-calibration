@@ -61,6 +61,23 @@ const uint8_t kGunSight[13 * 13] = {
 	0,0,0,0,0,0,1,0,0,0,0,0,0,
 };
 
+// Two Zappers: Player 2's sight (cursor.cpp's GunSight2, FCEU_DrawGunSightPlayer2), an X in $16 (4) and $30 (5)
+const uint8_t kGunSight2[13 * 13] = {
+	4,0,0,0,0,0,0,0,0,0,0,0,4,
+	0,5,0,0,0,0,0,0,0,0,0,5,0,
+	0,0,4,0,0,0,0,0,0,0,4,0,0,
+	0,0,0,5,0,0,0,0,0,5,0,0,0,
+	0,0,0,0,0,0,0,0,0,0,0,0,0,
+	0,0,0,0,0,3,0,3,0,0,0,0,0,
+	0,0,0,0,0,0,3,0,0,0,0,0,0,
+	0,0,0,0,0,3,0,3,0,0,0,0,0,
+	0,0,0,0,0,0,0,0,0,0,0,0,0,
+	0,0,0,5,0,0,0,0,0,5,0,0,0,
+	0,0,4,0,0,0,0,0,0,0,4,0,0,
+	0,5,0,0,0,0,0,0,0,0,0,5,0,
+	4,0,0,0,0,0,0,0,0,0,0,0,4,
+};
+
 // The picture is shown in NES black ($0F), so the sight's inverted centre comes out as it would over black in a game
 const int kFieldNesColor = 0x0F;
 
@@ -80,6 +97,7 @@ PixelColor Nes(int index)
 	{
 		case 0x00: return Rgb(84, 84, 84);
 		case 0x01: return Rgb(0, 30, 116);
+		case 0x16: return Rgb(176, 30, 18);
 		case 0x30: return Rgb(236, 238, 236);
 		default: return Rgb(0, 0, 0);
 	}
@@ -172,7 +190,7 @@ class CalibrationView : public GuiElement
 class SightOverlay : public GuiElement
 {
 	public:
-		SightOverlay(const Picture & pic) : pic(pic)
+		SightOverlay(const Picture & pic, int player) : pic(pic), player(player)
 		{
 			width = platform->getVideo()->getScreenWidth();
 			height = platform->getVideo()->getScreenHeight();
@@ -187,14 +205,16 @@ class SightOverlay : public GuiElement
 				return;
 			EmulatorVideoDriver * emu = platform->getVideo()->getEmulatorVideo();
 			ImageRenderer * r = platform->getVideo()->getImageRenderer();
-			const PixelColor c1 = Nes(0x00), c2 = Nes(0x01);
+			// Player 1's sight is the game's own +, Player 2's the X the game draws for them
+			const uint8_t * shape = player == 1 ? kGunSight2 : kGunSight;
+			const PixelColor c1 = Nes(0x00), c2 = Nes(0x01), c4 = Nes(0x16), c5 = Nes(0x30);
 			const PixelColor inverted = Nes(0xBF - (kFieldNesColor & 0x3F));
 
 			for(int y = 0; y < 13; y++)
 			{
 				for(int x = 0; x < 13; x++)
 				{
-					const uint8_t a = kGunSight[y * 13 + x];
+					const uint8_t a = shape[y * 13 + x];
 					if(!a)
 						continue;
 					const int px = frameX + x - 6;
@@ -205,13 +225,15 @@ class SightOverlay : public GuiElement
 					float x0, y0, x1, y1;
 					if(!emu->mapFrameToCanvas(px, py, &x0, &y0) || !emu->mapFrameToCanvas(px + 1, py + 1, &x1, &y1))
 						continue;
-					r->drawRectangle(x0, y0, x1 - x0, y1 - y0, a == 1 ? c1 : (a == 2 ? c2 : inverted));
+					const PixelColor & c = a == 1 ? c1 : a == 2 ? c2 : a == 4 ? c4 : a == 5 ? c5 : inverted;
+					r->drawRectangle(x0, y0, x1 - x0, y1 - y0, c);
 				}
 			}
 		}
 
 	private:
 		const Picture & pic;
+		const int player;
 };
 
 //! The Wiimote's Zapper fire button as mapped (Button Mappings), B if it has been unmapped
@@ -261,8 +283,28 @@ bool ZapperCalibrationAvailable()
 	return true;
 }
 
-bool ZapperCalibrationScreen()
+bool ZapperCalibrationScreen(int player)
 {
+	if(player < 0 || player >= ZAPPER_PLAYERS)
+		player = 0;
+	// Each player calibrates with their own Wii Remote (Player 1 Wii Remote 1, Player 2 Wii Remote 2): the one their
+	// Zapper aims with, and whose calibration it is
+	const int playerChan = player;
+	ZapperAimProfile & savedAim = EmuSettings.zapperAim[player];
+	// Which player it is goes in the title whenever there are two, or it's Player 2's
+	const bool namePlayer = ZapperPlayerCount() > 1 || player > 0;
+	char introTitle[64], savedTitle[64];
+	if(namePlayer)
+	{
+		snprintf(introTitle, sizeof(introTitle), Tr("Zapper Calibration: Player %d"), player + 1);
+		snprintf(savedTitle, sizeof(savedTitle), Tr("Player %d's calibration saved"), player + 1);
+	}
+	else
+	{
+		snprintf(introTitle, sizeof(introTitle), "%s", Tr("Zapper Calibration"));
+		snprintf(savedTitle, sizeof(savedTitle), "%s", Tr("Calibration saved"));
+	}
+
 	EmulatorVideoDriver * emu = platform->getVideo()->getEmulatorVideo();
 	const int screenW = platform->getVideo()->getScreenWidth();
 	const int screenH = platform->getVideo()->getScreenHeight();
@@ -287,7 +329,7 @@ bool ZapperCalibrationScreen()
 
 	GuiImageData targetArt(calibration_target_png);
 	CalibrationView view(targetArt, pic, targets);
-	SightOverlay sight(pic);
+	SightOverlay sight(pic, player);
 
 	// Text: a title, a line or two under it, a status line and a hint, centred on the picture. Each phase sets how wide
 	// it wraps, by what it has to stay clear of.
@@ -403,16 +445,16 @@ bool ZapperCalibrationScreen()
 	auto showIntroStatus = [&]()
 	{
 		status.setColor(Rgb(170, 220, 170));
-		if(ZapperAimActive())
+		if(ZapperAimActive(player))
 		{
-			if(EmuSettings.zapperAim.shots == ZAPPER_AIM_PRECISE_SHOTS)
+			if(savedAim.shots == ZAPPER_AIM_PRECISE_SHOTS)
 				status.setText("In use now: your saved Precise calibration.");
-			else if(EmuSettings.zapperAim.shots == ZAPPER_AIM_SHOTS)
+			else if(savedAim.shots == ZAPPER_AIM_SHOTS)
 				status.setText("In use now: your saved Quick calibration.");
 			else
 				status.setText("In use now: your saved calibration.");
 		}
-		else if(ZapperAimSavedButUnusable())
+		else if(ZapperAimSavedButUnusable(player))
 		{
 			status.setColor(Rgb(255, 140, 120));
 			status.setText("Your saved calibration was damaged, so the stock aim is in use. Please calibrate again.");
@@ -447,8 +489,11 @@ bool ZapperCalibrationScreen()
 		{
 			case Phase::INTRO:
 				setWrapWidth(pic.w - 48.0f);
-				title.setText("Zapper Calibration");
-				body.setText("Carefully shoot at the targets using the sights.");
+				title.setText(introTitle);
+				if(namePlayer)
+					body.setFormat("Player %d: carefully shoot at the targets with Wii Remote %d, standing where you play.", player + 1, playerChan + 1);
+				else
+					body.setText("Carefully shoot at the targets using the sights.");
 				showIntroStatus();
 				hint.setText("Hold the Wii Remote the way you play and pull the trigger at each target. Precise takes nine shots and aims best at the edges. HOME cancels.");
 				{
@@ -460,18 +505,18 @@ bool ZapperCalibrationScreen()
 					const float block = placeText(0.0f);
 					placeText(std::max(pic.y + 8.0f, row1 - MENU_BTN_LONG_H * 0.5f - 12.0f - block));
 					placeRow({ &quickBtn, &preciseBtn }, row1, nullptr);
-					if(ZapperAimActive())
+					if(ZapperAimActive(player))
 						placeRow({ &resetAimBtn, &closeBtn }, row2, nullptr, true);
 					else
 						placeRow({ &closeBtn }, row2, nullptr, true);
 					MenuMainWindow().changeFocus(&w);
 					w.resetState();
-					(ZapperAimActive() && EmuSettings.zapperAim.shots == ZAPPER_AIM_PRECISE_SHOTS ? preciseBtn : quickBtn).setState(STATE::SELECTED);
+					(ZapperAimActive(player) && savedAim.shots == ZAPPER_AIM_PRECISE_SHOTS ? preciseBtn : quickBtn).setState(STATE::SELECTED);
 				}
 				break;
 
 			case Phase::CAPTURE:
-				lockChan = -1;
+				lockChan = playerChan; // only this player's Wii Remote shoots
 				current = 0;
 				shotMessage = false;
 				noTrackingFrames = 0;
@@ -504,7 +549,7 @@ bool ZapperCalibrationScreen()
 
 			case Phase::SAVED:
 				setWrapWidth(pic.w - 48.0f);
-				title.setText("Calibration saved");
+				title.setText(savedTitle);
 				body.setText("It is in use now, and loads every time FCE Ultra GX starts.");
 				status.setColor(Rgb(170, 220, 170));
 				status.setFormat("Saved in %s", PrefsFilePath());
@@ -623,7 +668,7 @@ bool ZapperCalibrationScreen()
 					const bool reset = MenuConfirm("Reset Aim", "Go back to the stock Zapper aim? The saved calibration will be removed.", "Reset Aim", "Cancel");
 					if(reset)
 					{
-						EmuSettings.zapperAim.valid = false;
+						savedAim.valid = false;
 						if(!SavePrefsAndWait())
 							saveFailed("stock aim");
 					}
@@ -657,7 +702,10 @@ bool ZapperCalibrationScreen()
 					if(lockChan >= 0 && c != lockChan)
 					{
 						status.setColor(Rgb(255, 210, 90));
-						status.setFormat("Use the same Wii Remote for every shot (Player %d).", lockChan + 1);
+						if(namePlayer)
+							status.setFormat("This is Player %d's calibration: shoot with Wii Remote %d.", player + 1, lockChan + 1);
+						else
+							status.setFormat("Calibrate with Wii Remote %d.", lockChan + 1);
 						shotMessage = true;
 						continue;
 					}
@@ -710,8 +758,8 @@ bool ZapperCalibrationScreen()
 					return true;
 				if(saveBtn.getState() == STATE::CLICKED)
 				{
-					EmuSettings.zapperAim = fit.profile;
-					EmuSettings.zapperAim.valid = true;
+					savedAim = fit.profile;
+					savedAim.valid = true;
 					if(!SavePrefsAndWait())
 					{
 						saveFailed("calibration");
@@ -773,7 +821,7 @@ bool ZapperCalibrationAvailable()
 	return false;
 }
 
-bool ZapperCalibrationScreen()
+bool ZapperCalibrationScreen(int)
 {
 	return true;
 }

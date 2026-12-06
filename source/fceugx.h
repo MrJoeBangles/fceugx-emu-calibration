@@ -114,6 +114,10 @@ enum {
 	ZAPPER_SIGHT_LENGTH
 };
 
+// Zapper players: each has its own Wii Remote (Player 1 Wii Remote 1, Player 2 Wii Remote 2), its own sight
+// calibration and its own look for the crosshair and shot marks
+#define ZAPPER_PLAYERS 2
+
 // The choices that mark each shot for a moment (zapperholes.h), rather than showing a crosshair
 inline bool ZapperSightMarksShots(int sight)
 {
@@ -240,7 +244,9 @@ struct SEmuSettings
 	bool	turboModeEnabled;
 	int		turboModeButton;
 	int		gamepadMenuToggle;
-	ZapperAimProfile zapperAim;	// Zapper sight calibration (Wiimote IR -> UI canvas); stock aiming unless usable
+	bool	zapperTwoPlayers;	// Two Zappers: Wii Remote 1 is Player 1's Zapper, Wii Remote 2 Player 2's (see pad.cpp)
+	ZapperAimProfile zapperAim[ZAPPER_PLAYERS];	// Zapper sight calibration per player, that is per Wii Remote (Wiimote IR
+												// -> UI canvas); stock aiming unless usable
 };
 
 void ExitApp();

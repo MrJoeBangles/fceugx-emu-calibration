@@ -17,7 +17,7 @@ bool SavePrefsAndWait();
 const char * PrefsFilePath();
 // settings.xml held a Zapper sight calibration marked in use, but it could not be used (missing or damaged values),
 // so the stock aim is in use
-bool ZapperAimSavedButUnusable();
+bool ZapperAimSavedButUnusable(int player);
 void FixInvalidSettings();
 void DefaultSettings();
 void ApplySettings();

@@ -471,9 +471,14 @@ void OgcEmulatorVideo::drawZapperHoles(Mtx v)
 		{ -1.0f,  1.0f, 0.0f, 1.0f },
 	};
 
+	// Two Zappers: Player 2's marks have the art's red and blue swapped - a blue dot, amber cracks - so each player
+	// can tell their own shots
+	GX_SetTevSwapModeTable(GX_TEV_SWAP3, GX_CH_BLUE, GX_CH_GREEN, GX_CH_RED, GX_CH_ALPHA);
+
 	for (int i = 0; i < count; i++)
 	{
 		const ZapperHole& h = holes[i];
+		GX_SetTevSwapMode(GX_TEVSTAGE0, GX_TEV_SWAP0, h.player == 1 ? GX_TEV_SWAP3 : GX_TEV_SWAP0);
 
 		// The centre of the framebuffer pixel the shot was aimed at
 		const float cx = left + (h.x + 0.5f) * quadW / NES_WIDTH;
@@ -501,6 +506,8 @@ void OgcEmulatorVideo::drawZapperHoles(Mtx v)
 	}
 
 	// Back to the game quad's state
+	GX_SetTevSwapMode(GX_TEVSTAGE0, GX_TEV_SWAP0, GX_TEV_SWAP0);
+	GX_SetTevSwapModeTable(GX_TEV_SWAP3, GX_CH_BLUE, GX_CH_BLUE, GX_CH_BLUE, GX_CH_ALPHA); // GX_Init()'s
 	GX_SetBlendMode(GX_BM_NONE, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
 	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
 	drawInit();

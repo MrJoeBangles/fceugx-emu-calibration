@@ -186,6 +186,52 @@ static const char * XMLSaveCallback(mxml_node_t *node, int where)
 	return (nullptr);
 }
 
+// A Zapper calibration setting's name: Player 1's as a single calibration was saved before ("zapperAim" + field), Player
+// 2's with P2 after the prefix ("zapperAimP2" + field)
+static const char * ZapperAimKey(int player, const char * field)
+{
+	static char key[2][40];
+	static int which = 0;
+	which ^= 1; // two names can be in use at once
+	if(player == 0)
+		snprintf(key[which], sizeof(key[which]), "zapperAim%s", field);
+	else
+		snprintf(key[which], sizeof(key[which]), "zapperAimP%d%s", player + 1, field);
+	return key[which];
+}
+
+static void createXMLZapperAimSetting(int player, const char * field, const char * description, const char * value)
+{
+	char desc[80];
+	if(player == 0)
+		snprintf(desc, sizeof(desc), "%s", description);
+	else
+		snprintf(desc, sizeof(desc), "Player %d %s", player + 1, description);
+	createXMLSetting(ZapperAimKey(player, field), desc, value);
+}
+
+static void createXMLZapperAim(int player)
+{
+	const ZapperAimProfile & aim = EmuSettings.zapperAim[player];
+	createXMLZapperAimSetting(player, "Valid", "Zapper Sight Calibration", BtoStr(ZapperAim_IsUsable(aim)));
+	createXMLZapperAimSetting(player, "XX", "Zapper Aim X from IR X", DtoStrExact(aim.xx));
+	createXMLZapperAimSetting(player, "XY", "Zapper Aim X from IR Y", DtoStrExact(aim.xy));
+	createXMLZapperAimSetting(player, "X0", "Zapper Aim X Offset", DtoStrExact(aim.x0));
+	createXMLZapperAimSetting(player, "YX", "Zapper Aim Y from IR X", DtoStrExact(aim.yx));
+	createXMLZapperAimSetting(player, "YY", "Zapper Aim Y from IR Y", DtoStrExact(aim.yy));
+	createXMLZapperAimSetting(player, "Y0", "Zapper Aim Y Offset", DtoStrExact(aim.y0));
+	createXMLZapperAimSetting(player, "PX", "Zapper Aim Perspective from IR X", DtoStrExact(aim.px));
+	createXMLZapperAimSetting(player, "PY", "Zapper Aim Perspective from IR Y", DtoStrExact(aim.py));
+	// the curve (Precise): + K0 u^2 + K1 u v + K2 v^2, u = (IR x - 512) / 512, v = (IR y - 384) / 512
+	static const char * const curveFields[2][3] = { { "KX0", "KX1", "KX2" }, { "KY0", "KY1", "KY2" } };
+	for(int k = 0; k < 3; k++)
+	{
+		createXMLZapperAimSetting(player, curveFields[0][k], "Zapper Aim X Curve", DtoStrExact(aim.kx[k]));
+		createXMLZapperAimSetting(player, curveFields[1][k], "Zapper Aim Y Curve", DtoStrExact(aim.ky[k]));
+	}
+	createXMLZapperAimSetting(player, "Shots", "Zapper Calibration Targets", toStr(aim.shots));
+}
+
 static int
 preparePrefsData ()
 {
@@ -258,25 +304,11 @@ preparePrefsData ()
 	createXMLSetting("turboModeButton", "Turbo Mode Button", toStr(EmuSettings.turboModeButton));
 	createXMLSetting("gamepadMenuToggle", "Gamepad Menu Toggle", toStr(EmuSettings.gamepadMenuToggle));
 
-	// Zapper sight calibration: canvas = ([XX XY; YX YY] * Wiimote IR + [X0; Y0]) / (PX * IR x + PY * IR y + 1)
-	const ZapperAimProfile & aim = EmuSettings.zapperAim;
-	createXMLSetting("zapperAimValid", "Zapper Sight Calibration", BtoStr(ZapperAim_IsUsable(aim)));
-	createXMLSetting("zapperAimXX", "Zapper Aim X from IR X", DtoStrExact(aim.xx));
-	createXMLSetting("zapperAimXY", "Zapper Aim X from IR Y", DtoStrExact(aim.xy));
-	createXMLSetting("zapperAimX0", "Zapper Aim X Offset", DtoStrExact(aim.x0));
-	createXMLSetting("zapperAimYX", "Zapper Aim Y from IR X", DtoStrExact(aim.yx));
-	createXMLSetting("zapperAimYY", "Zapper Aim Y from IR Y", DtoStrExact(aim.yy));
-	createXMLSetting("zapperAimY0", "Zapper Aim Y Offset", DtoStrExact(aim.y0));
-	createXMLSetting("zapperAimPX", "Zapper Aim Perspective from IR X", DtoStrExact(aim.px));
-	createXMLSetting("zapperAimPY", "Zapper Aim Perspective from IR Y", DtoStrExact(aim.py));
-	// the curve (Precise): + K0 u^2 + K1 u v + K2 v^2, u = (IR x - 512) / 512, v = (IR y - 384) / 512
-	static const char * const curveKeys[2][3] = { { "zapperAimKX0", "zapperAimKX1", "zapperAimKX2" }, { "zapperAimKY0", "zapperAimKY1", "zapperAimKY2" } };
-	for(int k = 0; k < 3; k++)
-	{
-		createXMLSetting(curveKeys[0][k], "Zapper Aim X Curve", DtoStrExact(aim.kx[k]));
-		createXMLSetting(curveKeys[1][k], "Zapper Aim Y Curve", DtoStrExact(aim.ky[k]));
-	}
-	createXMLSetting("zapperAimShots", "Zapper Calibration Targets", toStr(aim.shots));
+	// Zapper sight calibration, one per player: canvas = ([XX XY; YX YY] * Wiimote IR + [X0; Y0]) / (PX * IR x + PY * IR y + 1)
+	// Player 1's keys are the ones a single calibration was saved under before (zapperAim...), Player 2's zapperAimP2...
+	createXMLSetting("zapperTwoPlayers", "Zapper: Two Zappers", BtoStr(EmuSettings.zapperTwoPlayers));
+	for(int player = 0; player < ZAPPER_PLAYERS; player++)
+		createXMLZapperAim(player);
 
 	createXMLControllers();
 
@@ -354,11 +386,11 @@ static bool loadXMLSetting(double * var, const char * name)
 	return true;
 }
 
-static bool zapperAimRejected = false;
+static bool zapperAimRejected[ZAPPER_PLAYERS] = { false, false };
 
-bool ZapperAimSavedButUnusable()
+bool ZapperAimSavedButUnusable(int player)
 {
-	return zapperAimRejected && !EmuSettings.zapperAim.valid;
+	return zapperAimRejected[player] && !EmuSettings.zapperAim[player].valid;
 }
 
 // Zapper Crosshair: Off, On, Bullet Hole or Red Dot. An earlier version saved On and Off as 1 and 0, which still read the same;
@@ -384,38 +416,38 @@ static void loadXMLZapperSight()
 		EmuSettings.crosshair = sight;
 }
 
-static void loadXMLZapperAim()
+static void loadXMLZapperAim(int player)
 {
 	ZapperAimProfile aim;
 	memset(&aim, 0, sizeof(aim));
-	loadXMLSetting(&aim.valid, "zapperAimValid");
+	loadXMLSetting(&aim.valid, ZapperAimKey(player, "Valid"));
 	bool all = aim.valid;
-	all = loadXMLSetting(&aim.xx, "zapperAimXX") && all;
-	all = loadXMLSetting(&aim.xy, "zapperAimXY") && all;
-	all = loadXMLSetting(&aim.x0, "zapperAimX0") && all;
-	all = loadXMLSetting(&aim.yx, "zapperAimYX") && all;
-	all = loadXMLSetting(&aim.yy, "zapperAimYY") && all;
-	all = loadXMLSetting(&aim.y0, "zapperAimY0") && all;
+	all = loadXMLSetting(&aim.xx, ZapperAimKey(player, "XX")) && all;
+	all = loadXMLSetting(&aim.xy, ZapperAimKey(player, "XY")) && all;
+	all = loadXMLSetting(&aim.x0, ZapperAimKey(player, "X0")) && all;
+	all = loadXMLSetting(&aim.yx, ZapperAimKey(player, "YX")) && all;
+	all = loadXMLSetting(&aim.yy, ZapperAimKey(player, "YY")) && all;
+	all = loadXMLSetting(&aim.y0, ZapperAimKey(player, "Y0")) && all;
 	// the perspective terms: absent from a profile saved before they existed, which is affine (both 0)
-	if(!loadXMLSetting(&aim.px, "zapperAimPX"))
+	if(!loadXMLSetting(&aim.px, ZapperAimKey(player, "PX")))
 		aim.px = 0.0;
-	if(!loadXMLSetting(&aim.py, "zapperAimPY"))
+	if(!loadXMLSetting(&aim.py, ZapperAimKey(player, "PY")))
 		aim.py = 0.0;
 	// the curve: absent from a Quick (or older) profile, which has none
-	static const char * const curveKeys[2][3] = { { "zapperAimKX0", "zapperAimKX1", "zapperAimKX2" }, { "zapperAimKY0", "zapperAimKY1", "zapperAimKY2" } };
+	static const char * const curveFields[2][3] = { { "KX0", "KX1", "KX2" }, { "KY0", "KY1", "KY2" } };
 	for(int k = 0; k < 3; k++)
 	{
-		if(!loadXMLSetting(&aim.kx[k], curveKeys[0][k]))
+		if(!loadXMLSetting(&aim.kx[k], ZapperAimKey(player, curveFields[0][k])))
 			aim.kx[k] = 0.0;
-		if(!loadXMLSetting(&aim.ky[k], curveKeys[1][k]))
+		if(!loadXMLSetting(&aim.ky[k], ZapperAimKey(player, curveFields[1][k])))
 			aim.ky[k] = 0.0;
 	}
 	aim.shots = 0;
-	loadXMLSetting(&aim.shots, "zapperAimShots");
+	loadXMLSetting(&aim.shots, ZapperAimKey(player, "Shots"));
 	const bool markedInUse = aim.valid;
 	aim.valid = all && ZapperAim_IsUsable(aim); // anything missing or implausible: stock aiming
-	zapperAimRejected = markedInUse && !aim.valid;
-	EmuSettings.zapperAim = aim;
+	zapperAimRejected[player] = markedInUse && !aim.valid;
+	EmuSettings.zapperAim[player] = aim;
 }
 
 /****************************************************************************
@@ -543,7 +575,9 @@ decodePrefsData ()
 	loadXMLSetting(&EmuSettings.turboModeEnabled, "turboModeEnabled");
 	loadXMLSetting(&EmuSettings.turboModeButton, "turboModeButton");
 	loadXMLSetting(&EmuSettings.gamepadMenuToggle, "gamepadMenuToggle");
-	loadXMLZapperAim();
+	loadXMLSetting(&EmuSettings.zapperTwoPlayers, "zapperTwoPlayers");
+	for(int player = 0; player < ZAPPER_PLAYERS; player++)
+		loadXMLZapperAim(player);
 
 	loadXMLControllers();
 
@@ -609,8 +643,9 @@ void FixInvalidSettings()
 		EmuSettings.hideOverscan = HIDEOVERSCAN_BOTH;
 	if(!(EmuSettings.wiimoteOrientation >= WIIMOTE_ORIENTATION_VERTICAL && EmuSettings.wiimoteOrientation < WIIMOTE_ORIENTATION_LENGTH))
 		EmuSettings.wiimoteOrientation = WIIMOTE_ORIENTATION_VERTICAL;
-	if(!ZapperAim_IsUsable(EmuSettings.zapperAim))
-		EmuSettings.zapperAim.valid = false; // stock Zapper aiming
+	for(int player = 0; player < ZAPPER_PLAYERS; player++)
+		if(!ZapperAim_IsUsable(EmuSettings.zapperAim[player]))
+			EmuSettings.zapperAim[player].valid = false; // stock Zapper aiming
 }
 
 /****************************************************************************
@@ -695,6 +730,7 @@ void DefaultSettings()
 	EmuSettings.controller = CTRL_PAD2; // NES pad, Four Score, Zapper
 	EmuSettings.crosshair = ZAPPER_SIGHT_CROSSHAIR; // show zapper crosshair
 	EmuSettings.zapperMinimizeLatency = false; // the Zapper keeps the Video settings
+	EmuSettings.zapperTwoPlayers = false; // one Zapper, as on the NES
 	EmuSettings.spriteLimit = true; // enforce 8 sprite limit
 	EmuSettings.gameGenie = false;
 

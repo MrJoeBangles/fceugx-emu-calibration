@@ -168,6 +168,14 @@ static uint8 ReadZapper(int w)
 
 static void DrawZapper(int w, uint8 *buf, int arg)
 {
+#ifdef FCEUGX
+	// FCE Ultra GX sets the attrib to the Zapper's player (1 or 2): Player 2's sight looks different
+	if(arg == 2)
+	{
+		FCEU_DrawGunSightPlayer2(buf, ZD[w].mzx,ZD[w].mzy);
+		return;
+	}
+#endif
 	FCEU_DrawGunSight(buf, ZD[w].mzx,ZD[w].mzy);
 }
 

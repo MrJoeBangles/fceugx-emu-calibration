@@ -33,8 +33,9 @@ int playerMapping[4] = {0,1,2,3};
 static uint32 JSReturn = 0;
 void *InputDPR;
 
-static INPUTC *zapperdata[2];
-static unsigned int myzappers[2][3];
+static INPUTC *zapperdata[2];			// by NES port
+static unsigned int myzappers[2][3];	// by NES port: x, y, buttons
+static int zapperPort[ZAPPER_PLAYERS] = { -1, -1 }; // the NES port each player's Zapper is on, -1 for none
 
 uint32_t nespadmap[MAXJP]; // Original NES controller buttons
 uint32_t zapperpadmap[MAXJP]; // Original NES Zapper controller buttons
@@ -202,85 +203,113 @@ void SetControllers()
 	FCEUI_SetInput(0, SI_GAMEPAD, InputDPR, 0);
 	FCEUI_SetInput(1, SI_GAMEPAD, InputDPR, 0);
 
+	zapperPort[0] = zapperPort[1] = -1;
 	if(EmuSettings.controller == CTRL_ZAPPER)
 	{
+		// Player 1's Zapper goes where a single Zapper always has: the second port (the first on a VS. System). With
+		// Two Zappers, Player 2's takes the other port. The attrib tells the crosshair whose Zapper it is.
 		int p;
 		if(GameInfo->type == GIT_VSUNI) p = 0;
 		else p = 1;
-		zapperdata[p] = FCEU_InitZapper(p);
-		FCEUI_SetInput(p, SI_ZAPPER, myzappers[p], 1);
+		const int players = ZapperPlayerCount();
+		for(int player = 0; player < players; player++)
+		{
+			const int port = player == 0 ? p : 1 - p;
+			zapperPort[player] = port;
+			zapperdata[port] = FCEU_InitZapper(port);
+			FCEUI_SetInput(port, SI_ZAPPER, myzappers[port], player + 1);
+		}
 	}
 
 	zapperHoles.clear();
 	zapperHoles.seed((uint32_t)SystemTime::now());
 }
 
-// hold zapper cursor positions
-static int pos_x = 0;
-static int pos_y = 0;
+// Each player's Zapper aim, in framebuffer pixels
+static int pos_x[ZAPPER_PLAYERS] = { 0, 0 };
+static int pos_y[ZAPPER_PLAYERS] = { 0, 0 };
+
+int ZapperPlayerCount()
+{
+	return EmuSettings.zapperTwoPlayers ? 2 : 1;
+}
 
 /****************************************************************************
  * Zapper sight calibration
  *
- * With a saved profile, the Wiimote aims from its IR camera reading (before
- * the stock pointer's aspect scaling and bounds check) through the fitted
- * affine map, every frame. Without one, the stock pointer is used.
+ * Each player has their own calibration, used for their own Wii Remote
+ * (Wii Remote 1 Player 1's, Wii Remote 2 Player 2's), since players standing
+ * side by side aim from different angles. With a saved profile, that Wiimote
+ * aims from its IR camera reading (before the stock pointer's aspect scaling
+ * and bounds check) through the fitted map, every frame. Without one, the
+ * stock pointer is used.
  ***************************************************************************/
-bool ZapperAimActive()
+bool ZapperAimActive(int player)
 {
-	return ZapperAim_IsUsable(EmuSettings.zapperAim);
+	return player >= 0 && player < ZAPPER_PLAYERS && ZapperAim_IsUsable(EmuSettings.zapperAim[player]);
 }
 
-bool ZapperAimCanvasPoint(const InputPadData& pad, float* canvasX, float* canvasY)
+bool ZapperAimCanvasPoint(int player, const InputPadData& pad, float* canvasX, float* canvasY)
 {
-	if (!pad.irRawUsable || pad.isTouch || !ZapperAimActive())
+	if (!pad.irRawUsable || pad.isTouch || !ZapperAimActive(player))
 		return false;
 
 	double x, y;
-	if (!ZapperAim_Apply(EmuSettings.zapperAim, pad.irRawX, pad.irRawY, &x, &y))
+	if (!ZapperAim_Apply(EmuSettings.zapperAim[player], pad.irRawX, pad.irRawY, &x, &y))
 		return false;
 	*canvasX = (float)x;
 	*canvasY = (float)y;
 	return true;
 }
 
-// The pad can aim the Zapper: a (calibrated) Wiimote IR reading, or the stock pointer
-static bool ZapperPointerAvailable(const InputPadData& pad)
+// The calibration a controller aims through: its Wii Remote's (controller 1 Player 1's, controller 2 Player 2's),
+// whichever Zapper it is aiming. -1 for the others, which aim with the stock pointer.
+static int CalibrationOf(int chan)
 {
-	return pad.validPointer || (pad.irRawUsable && ZapperAimActive());
+	return chan < ZAPPER_PLAYERS ? chan : -1;
 }
 
-static void UpdateCursorPosition(int chan)
+// The pad can aim the Zapper: a (calibrated) Wiimote IR reading, or the stock pointer
+static bool ZapperPointerAvailable(int chan, const InputPadData& pad)
+{
+	return pad.validPointer || (pad.irRawUsable && ZapperAimActive(CalibrationOf(chan)));
+}
+
+// Moves `player`'s Zapper aim from controller `chan`
+static void UpdateCursorPosition(int player, int chan)
 {
 	if (!controller[chan]) return;
 	const InputPadData& pad = controller[chan]->getPadData();
+	const int calibration = CalibrationOf(chan);
+	int& px = pos_x[player];
+	int& py = pos_y[player];
 
 	EmulatorVideoDriver* emuVideo = platform->getVideo()->getEmulatorVideo();
 
 	// If we have an active IR pointer / touch, snap directly to coordinates
-	if (ZapperPointerAvailable(pad))
+	if (ZapperPointerAvailable(chan, pad))
 	{
 		int frameX, frameY;
 
 		// The calibrated Wiimote aim, applied to this frame's reading, replaces the stock pointer position
 		float aimX = pad.cursor_x;
 		float aimY = pad.cursor_y;
-		const bool calibrated = ZapperAimActive() && pad.irRawUsable && !pad.isTouch;
-		if (calibrated && !ZapperAimCanvasPoint(pad, &aimX, &aimY))
+		const bool calibrated = ZapperAimActive(calibration) && pad.irRawUsable && !pad.isTouch;
+		if (calibrated && !ZapperAimCanvasPoint(calibration, pad, &aimX, &aimY))
 			return; // the calibration can't place this reading: the Zapper stays where it was aimed last
 
 		// The video driver maps through the game's real on-screen placement
 		// (aspect correction, zoom, shift, cropping)
 		if (emuVideo && emuVideo->mapPointerToFrame(aimX, aimY, pad.isTouch, &frameX, &frameY))
 		{
-			pos_x = frameX;
-			pos_y = frameY;
+			px = frameX;
+			py = frameY;
 		}
 		else
 		{
 			// No driver mapping: assume the frame fills the whole canvas
-			pos_x = (int)((aimX * NES_WIDTH) / platform->getVideo()->getScreenWidth());
-			pos_y = (int)((aimY * NES_HEIGHT) / platform->getVideo()->getScreenHeight());
+			px = (int)((aimX * NES_WIDTH) / platform->getVideo()->getScreenWidth());
+			py = (int)((aimY * NES_HEIGHT) / platform->getVideo()->getScreenHeight());
 		}
 	}
 	else
@@ -291,11 +320,11 @@ static void UpdateCursorPosition(int chan)
 		float stickY = pad.stickY;
 
 		if (std::abs(stickX) > sensitivity) {
-			pos_x += (int)(stickX * 6.4f);
+			px += (int)(stickX * 6.4f);
 		}
 
 		if (std::abs(stickY) > sensitivity) {
-			pos_y -= (int)(stickY * 6.4f); // y-axis is inverted visually
+			py -= (int)(stickY * 6.4f); // y-axis is inverted visually
 		}
 	}
 
@@ -311,10 +340,10 @@ static void UpdateCursorPosition(int chan)
 		maxY = visY + visH - 1;
 	}
 
-	if (pos_x > maxX) pos_x = maxX;
-	if (pos_x < minX) pos_x = minX;
-	if (pos_y > maxY) pos_y = maxY;
-	if (pos_y < minY) pos_y = minY;
+	if (px > maxX) px = maxX;
+	if (px < minX) px = minX;
+	if (py > maxY) py = maxY;
+	if (py < minY) py = minY;
 }
 
 /****************************************************************************
@@ -326,13 +355,17 @@ static void UpdateCursorPosition(int chan)
  * emulated frame, after that frame is shown and before the next one, which is
  * the one the shot is fired in; the hole is drawn from that frame on.
  ***************************************************************************/
-static bool zapperShootHeld = false;	// this frame, on any controller
-static bool zapperShootWasHeld = false;	// the frame before
+static bool zapperShootHeld[ZAPPER_PLAYERS] = { false, false };		// this frame
+static bool zapperShootWasHeld[ZAPPER_PLAYERS] = { false, false };	// the frame before
 
 static void UpdateZapperHoles()
 {
-	const bool pressed = zapperShootHeld && !zapperShootWasHeld;
-	zapperShootWasHeld = zapperShootHeld;
+	bool pressed[ZAPPER_PLAYERS];
+	for (int player = 0; player < ZAPPER_PLAYERS; player++)
+	{
+		pressed[player] = zapperShootHeld[player] && !zapperShootWasHeld[player];
+		zapperShootWasHeld[player] = zapperShootHeld[player];
+	}
 
 	if (EmuSettings.controller != CTRL_ZAPPER || !ZapperSightMarksShots(EmuSettings.crosshair))
 	{
@@ -342,8 +375,42 @@ static void UpdateZapperHoles()
 
 	zapperHoles.advance(); // the marks age in game frames, like the light gun flash they show against
 
-	if (pressed)
-		zapperHoles.shoot(pos_x, pos_y);
+	for (int player = 0; player < ZAPPER_PLAYERS; player++)
+		if (pressed[player] && zapperPort[player] >= 0)
+			zapperHoles.shoot(pos_x[player], pos_y[player], player);
+}
+
+/****************************************************************************
+ * Each player's Zapper, once a frame: the aim, and the trigger as read from
+ * the controllers, to FCE Ultra.
+ *
+ * One Zapper aims with controller 2 when it has a pointer, controller 1
+ * otherwise. With Two Zappers, each player aims with their own controller.
+ ***************************************************************************/
+static void UpdateZappers()
+{
+	if (EmuSettings.controller != CTRL_ZAPPER)
+		return;
+
+	const int players = ZapperPlayerCount();
+	for (int player = 0; player < players; player++)
+	{
+		const int port = zapperPort[player];
+		if (port < 0)
+			continue;
+
+		int chan = player;
+		if (players == 1)
+			chan = (controller[1] && ZapperPointerAvailable(1, controller[1]->getPadData())) ? 1 : 0;
+
+		UpdateCursorPosition(player, chan);
+		myzappers[port][0] = pos_x[player];
+		myzappers[port][1] = pos_y[player];
+		myzappers[port][2] = zapperShootHeld[player] ? 2 : 0;
+
+		if (zapperdata[port])
+			zapperdata[port]->Update(port, myzappers[port], 0);
+	}
 }
 
 /****************************************************************************
@@ -368,42 +435,27 @@ static unsigned char DecodeJoy(unsigned short chan)
 
 	bool zapper_triggered = false;
 
-	// Zapper Logic
+	// Zapper Logic: this controller's Zapper buttons. One Zapper answers to every controller; with Two Zappers,
+	// controller 1 is Player 1's and controller 2 Player 2's (the others keep their gamepad buttons). The aim is
+	// taken once all the controllers are read (UpdateZappers()).
 	if (EmuSettings.controller == CTRL_ZAPPER)
 	{
-		int z = (GameInfo->type == GIT_VSUNI) ? 0 : 1;
-		myzappers[z][2] = 0; // reset trigger
+		const int player = ZapperPlayerCount() == 1 ? 0 : (chan < ZAPPER_PLAYERS ? chan : -1);
 
-		// Poll all active hardware types for Zapper controls
-		for (uint32_t hw = 0; hw < INPUT_HW_MAX; hw++)
+		for (uint32_t hw = 0; player >= 0 && hw < INPUT_HW_MAX; hw++)
 		{
 			if (!pad.hw_connected[hw]) continue;
 			uint32_t hw_held = pad.hw_buttons_h[hw];
 
 			if (hw_held & btnmap[CTRL_ZAPPER][hw][0]) {
-				myzappers[z][2] |= 2; // Shoot
+				zapperShootHeld[player] = true; // Shoot
 				zapper_triggered = true;
-				zapperShootHeld = true;
 			}
 			if (hw_held & btnmap[CTRL_ZAPPER][hw][1]) {
 				if (GameInfo->type == GIT_VSUNI)
 					FCEUI_VSUniCoin(); // Coin
 				zapper_triggered = true;
 			}
-		}
-
-		int zapperChan = 0;
-
-		if (controller[1] && ZapperPointerAvailable(controller[1]->getPadData())) {
-			zapperChan = 1;
-		}
-
-		UpdateCursorPosition(zapperChan);
-		myzappers[z][0] = pos_x;
-		myzappers[z][1] = pos_y;
-
-		if (zapperdata[z]) {
-			zapperdata[z]->Update(z, myzappers[z], 0);
 		}
 	}
 
@@ -539,9 +591,11 @@ void GetJoy()
 	if(isMenuRequested())
 		appRequest = AppRequest::MENU; // go to the menu
 
-	zapperShootHeld = false;
+	for (i = 0; i < ZAPPER_PLAYERS; i++)
+		zapperShootHeld[i] = false;
 	for (i = 0; i < 4; i++)
 		pad[playerMapping[i]] = DecodeJoy(i);
+	UpdateZappers();
 	UpdateZapperHoles();
 
 	JSReturn = pad[0] | pad[1] << 8 | pad[2] << 16 | pad[3] << 24;
