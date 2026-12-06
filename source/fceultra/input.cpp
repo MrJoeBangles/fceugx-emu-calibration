@@ -426,6 +426,54 @@ static INPUTC GPC={ReadGP,0,StrobeGP,UpdateGP,0,0,LogGP,LoadGP};
 static INPUTC GPCVS={ReadGPVS,0,StrobeGP,UpdateGP,0,0,LogGP,LoadGP};
 static INPUTC GPSNES={ReadSNES,0,StrobeSNES,UpdateSNES,0,0,LogSNES,LoadSNES};
 
+#ifdef FCEUGX
+//--------FCE Ultra GX: a Zapper and a controller on the same port--------
+// On the NES a port's controller data is D0, and the Zapper's light and trigger are D3 and D4: separate pins, which
+// a game reads together. FCE Ultra GX's Two Zappers puts a Zapper in each port and has each player's Wii Remote also
+// work as that port's controller (Start, Select, the D-pad), as if a controller were wired in alongside the Zapper.
+// The port's data is uint32[4]: the Zapper's x, y and buttons, then the controller's buttons (JOY_* bits).
+static INPUTC *ZapPadZapper[2];
+
+static uint8 ReadZapPad(int w)
+{
+	return ReadGP(w) | ZapPadZapper[w]->Read(w);
+}
+
+static void StrobeZapPad(int w)
+{
+	StrobeGP(w);
+	ZapPadZapper[w]->Strobe(w);
+}
+
+static void UpdateZapPad(int w, void *data, int arg)
+{
+	joy[w] = (uint8)((uint32 *)data)[3];
+	ZapPadZapper[w]->Update(w, data, arg);
+}
+
+static void SLHookZapPad(int w, uint8 *bg, uint8 *spr, uint32 linets, int final)
+{
+	ZapPadZapper[w]->SLHook(w, bg, spr, linets, final);
+}
+
+static void DrawZapPad(int w, uint8 *buf, int arg)
+{
+	ZapPadZapper[w]->Draw(w, buf, arg);
+}
+
+static void LogZapPad(int w, MovieRecord* mr)
+{
+	ZapPadZapper[w]->Log(w, mr);
+}
+
+static void LoadZapPad(int w, MovieRecord* mr)
+{
+	ZapPadZapper[w]->Load(w, mr);
+}
+
+static INPUTC ZAPPADC={ReadZapPad,0,StrobeZapPad,UpdateZapPad,SLHookZapPad,DrawZapPad,LogZapPad,LoadZapPad};
+#endif
+
 void FCEU_DrawInput(uint8 *buf)
 {
 	for(int pad=0;pad<2;pad++)
@@ -539,6 +587,16 @@ static void SetInputStuff(int port)
 		break;
 	case SI_ZAPPER:
 		joyports[port].driver=FCEU_InitZapper(port);
+#ifdef FCEUGX
+		// with a controller alongside (not on a VS. System, whose Zapper uses D0 itself)
+		if((joyports[port].attrib & FCEUGX_ZAPPER_WITH_PAD) && !(GameInfo && GameInfo->type == GIT_VSUNI))
+		{
+			ZapPadZapper[port] = joyports[port].driver;
+			joy[port] = 0;
+			joy_readbit[port] = 0;
+			joyports[port].driver = &ZAPPADC;
+		}
+#endif
 		break;
 	case SI_POWERPADA:
 		joyports[port].driver=FCEU_InitPowerpadA(port);

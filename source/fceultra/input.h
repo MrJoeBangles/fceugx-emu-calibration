@@ -17,6 +17,12 @@ class MovieRecord;
 //MBG TODO - COMBINE THESE INPUTC AND INPUTCFC
 
 //The interface for standard joystick port device drivers
+#ifdef FCEUGX
+//! FCE Ultra GX: in a Zapper's attrib (FCEUI_SetInput), a controller is on the same port too; its data is uint32[4],
+//! the Zapper's three values and then the controller's buttons. The low byte is the Zapper's player (1 or 2).
+#define FCEUGX_ZAPPER_WITH_PAD 0x100
+#endif
+
 struct INPUTC
 {
 	//these methods call the function pointers (or not, if they are null)

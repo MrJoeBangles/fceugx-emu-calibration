@@ -33,7 +33,7 @@ int playerMapping[4] = {0,1,2,3};
 static uint32 JSReturn = 0;
 void *InputDPR;
 
-static unsigned int myzappers[2][3];	// by NES port: x, y, buttons
+static unsigned int myzappers[2][4];	// by NES port: x, y, buttons, and (Two Zappers) the controller's buttons
 static int zapperPort[ZAPPER_PLAYERS] = { -1, -1 }; // the NES port each player's Zapper is on, -1 for none
 
 uint32_t nespadmap[MAXJP]; // Original NES controller buttons
@@ -195,6 +195,7 @@ void SetControllers()
 	myzappers[0][0]=myzappers[1][0]=128;
 	myzappers[0][1]=myzappers[1][1]=120;
 	myzappers[0][2]=myzappers[1][2]=0;
+	myzappers[0][3]=myzappers[1][3]=0;
 
 	// Default ports back to gamepad
 	FCEUI_SetInput(0, SI_GAMEPAD, InputDPR, 0);
@@ -204,8 +205,8 @@ void SetControllers()
 	if(EmuSettings.controller == CTRL_ZAPPER)
 	{
 		// One Zapper goes where it always has: the second port (the first on a VS. System). With Two Zappers, each
-		// player's goes in their own port: Player 1's in port 1 ($4016), Player 2's in port 2 ($4017). The attrib
-		// tells the crosshair whose Zapper it is.
+		// player's goes in their own port: Player 1's in port 1 ($4016), Player 2's in port 2 ($4017). The attrib's
+		// low byte tells the crosshair whose Zapper it is.
 		const int players = ZapperPlayerCount();
 		for(int player = 0; player < players; player++)
 		{
@@ -213,7 +214,10 @@ void SetControllers()
 			if(players == 1)
 				port = GameInfo->type == GIT_VSUNI ? 0 : 1;
 			zapperPort[player] = port;
-			FCEUI_SetInput(port, SI_ZAPPER, myzappers[port], player + 1);
+			// With Two Zappers, each player's Wii Remote is their port's controller too (Start, Select, the D-pad),
+			// read alongside the Zapper as a controller wired in beside it would be
+			const int attrib = (player + 1) | (players > 1 ? FCEUGX_ZAPPER_WITH_PAD : 0);
+			FCEUI_SetInput(port, SI_ZAPPER, myzappers[port], attrib);
 		}
 	}
 
@@ -593,4 +597,8 @@ void GetJoy()
 	UpdateZapperHoles();
 
 	JSReturn = pad[0] | pad[1] << 8 | pad[2] << 16 | pad[3] << 24;
+
+	// Two Zappers: each port's controller, beside its Zapper
+	myzappers[0][3] = pad[0];
+	myzappers[1][3] = pad[1];
 }
