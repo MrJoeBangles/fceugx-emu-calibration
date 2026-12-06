@@ -183,14 +183,18 @@ static void UpdateZapper(int w, void *data, int arg)
 {
 	uint32 *ptr=(uint32 *)data;
 #ifdef FCEUGX
-	if(ZD[w].bogo)
-		ZD[w].bogo--;	
-	if(ptr[2]&3 && (!(ZD[w].mzb&3)))
-		ZD[w].bogo=5;
-
+	// FCE Ultra GX: the trigger reads as pulled for exactly as long as it is held, and the light sensor works
+	// whether or not it is held (mzb's trigger bit is never set: CheckColor() ignores the light while it is).
+	//
+	// This is what a single Zapper has always done here, though by accident: pad.cpp updated it once per
+	// controller each frame, the later controllers with the trigger released, so every frame ended with the
+	// trigger bit clear and bogo re-armed down to 1 while held. Driving two Zappers, one update per frame, made the
+	// real trigger state stick - the light was then never seen while the trigger was down, so no shot hit - and so
+	// the behavior is now spelled out here instead.
+	ZD[w].bogo = (ptr[2]&3) ? 1 : 0;
 	ZD[w].mzx=ptr[0];
 	ZD[w].mzy=ptr[1];
-	ZD[w].mzb=ptr[2];
+	ZD[w].mzb=0;
 #else
 	bool newclicked = (ptr[2]&3)!=0;
 	bool oldclicked = (ZD[w].lastInput)!=0;

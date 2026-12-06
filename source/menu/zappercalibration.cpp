@@ -296,7 +296,11 @@ bool ZapperCalibrationScreen(int player)
 	char introTitle[64], savedTitle[64];
 	if(namePlayer)
 	{
-		snprintf(introTitle, sizeof(introTitle), Tr("Zapper Calibration: Player %d"), player + 1);
+		// With Two Zappers, Player N is Wii Remote N and Zapper N (NES port N): all three are named, so it is clear
+		if(ZapperPlayerCount() > 1)
+			snprintf(introTitle, sizeof(introTitle), Tr("Calibration: Player %d (Zapper %d)"), player + 1, player + 1);
+		else
+			snprintf(introTitle, sizeof(introTitle), Tr("Zapper Calibration: Player %d"), player + 1);
 		snprintf(savedTitle, sizeof(savedTitle), Tr("Player %d's calibration saved"), player + 1);
 	}
 	else

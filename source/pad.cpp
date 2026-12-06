@@ -33,7 +33,6 @@ int playerMapping[4] = {0,1,2,3};
 static uint32 JSReturn = 0;
 void *InputDPR;
 
-static INPUTC *zapperdata[2];			// by NES port
 static unsigned int myzappers[2][3];	// by NES port: x, y, buttons
 static int zapperPort[ZAPPER_PLAYERS] = { -1, -1 }; // the NES port each player's Zapper is on, -1 for none
 
@@ -193,8 +192,6 @@ void SetControllers()
 		FCEUI_SetInputFourscore(0);
 
 	// set defaults
-	zapperdata[0]=nullptr;
-	zapperdata[1]=nullptr;
 	myzappers[0][0]=myzappers[1][0]=128;
 	myzappers[0][1]=myzappers[1][1]=120;
 	myzappers[0][2]=myzappers[1][2]=0;
@@ -206,17 +203,16 @@ void SetControllers()
 	zapperPort[0] = zapperPort[1] = -1;
 	if(EmuSettings.controller == CTRL_ZAPPER)
 	{
-		// Player 1's Zapper goes where a single Zapper always has: the second port (the first on a VS. System). With
-		// Two Zappers, Player 2's takes the other port. The attrib tells the crosshair whose Zapper it is.
-		int p;
-		if(GameInfo->type == GIT_VSUNI) p = 0;
-		else p = 1;
+		// One Zapper goes where it always has: the second port (the first on a VS. System). With Two Zappers, each
+		// player's goes in their own port: Player 1's in port 1 ($4016), Player 2's in port 2 ($4017). The attrib
+		// tells the crosshair whose Zapper it is.
 		const int players = ZapperPlayerCount();
 		for(int player = 0; player < players; player++)
 		{
-			const int port = player == 0 ? p : 1 - p;
+			int port = player;
+			if(players == 1)
+				port = GameInfo->type == GIT_VSUNI ? 0 : 1;
 			zapperPort[player] = port;
-			zapperdata[port] = FCEU_InitZapper(port);
 			FCEUI_SetInput(port, SI_ZAPPER, myzappers[port], player + 1);
 		}
 	}
@@ -407,9 +403,7 @@ static void UpdateZappers()
 		myzappers[port][0] = pos_x[player];
 		myzappers[port][1] = pos_y[player];
 		myzappers[port][2] = zapperShootHeld[player] ? 2 : 0;
-
-		if (zapperdata[port])
-			zapperdata[port]->Update(port, myzappers[port], 0);
+		// FCE Ultra reads myzappers[port] itself (FCEU_UpdateInput(), at the start of the frame)
 	}
 }
 
